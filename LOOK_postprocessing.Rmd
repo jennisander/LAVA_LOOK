@@ -1,0 +1,167 @@
+---
+title: "LOOK_postprocessing"
+author: "Jennifer Sander"
+date: "2026-12-02"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Information
+This is the post-processing script for the LAVA Lab LOOK dataset. 
+The goal of this script is creating a comprehensive dataframe of all collected data that can be used for many different analyses.
+
+The acquired consists of the following files and file types: 
+
+files per participant and task
+- ASL annotations for each participant session and task, called ASL_XXX_YYY.txt (exported as tab-delimited from ASL_XXX_YYY.eaf)
+- touch annotations for each participant session and task, called inhand_XXX_YYY.csv (exported from the inhand_XXX_YYY.opf)
+- gaze location annotations for each participant session and task, called roi_XXX_YYY.csv (exported from the roi_XXX_YYY.opf)
+
+files containing information across all participants
+- object and face tracking information for all participant across all tasks, called obj_face_tracking.txt
+- a participant overview file called participant_info.txt
+
+participant and task independent information
+- dictionary listing the different object label variations and object numnbers called dictionary.txt
+
+
+XXX represents the task number, e.g. 371 for toy play 
+YYY represents the participant number, e.g. 881 for participant dyad 881
+
+# Preparation 
+```{r, include=FALSE}
+# empty environment
+rm(list = ls())
+
+# install & load Libraries
+# if not installed already, install 
+# install.packages('...')
+
+#else, load libraries
+#  library('stringr')
+library('tidyr')
+#  library('dplyr')
+#  library('purrr')
+#  library('ggplot2')
+#  library('data.table')
+#  library('xml2')
+# library('scales')
+library(rstudioapi)
+library(R.matlab)
+library(xml2)
+
+# set working directory to the directory in which the code is located in 
+# this should be the folder of the task in which the all participant folders are subsequent folders named XXX_YYY 
+# where XXX represents the task number and YYY the participant number
+# each folder then contains all tracking information as needed
+script_path <- rstudioapi::getActiveDocumentContext()$path
+knitr::opts_knit$set(root.dir = normalizePath(dirname(dirname(script_path)), mustWork = TRUE))
+```
+
+
+
+# Load data
+```{r}
+# temporary 
+setwd("/Users/jennifersander/Documents/Projects/LAVA_LOOK/annotation_data/881")
+
+inhand <- read.csv("/Users/jennifersander/Documents/Projects/LAVA_LOOK/annotation_data/881/inhand_371_881.csv")
+roi <- read.csv("/Users/jennifersander/Documents/Projects/LAVA_LOOK/annotation_data/881/roi_371_881.csv")
+ASL <- read.delim("/Users/jennifersander/Documents/Projects/LAVA_LOOK/annotation_data/881/ASL_371_881.txt", header = FALSE, sep = "\t",
+                  quote = "", comment.char = "", fill = TRUE, stringsAsFactors = FALSE, check.names = FALSE)
+
+dictionary <- read.delim("/Users/jennifersander/Documents/Projects/LAVA_LOOK/LAVA_LOOK/dictionary.txt", header = TRUE, sep = "")
+```
+
+# ASL annotations
+File has to be exported from ELAN. If it has not happened yet, do it in the following format. 
+- export as: Tab-delimited text 
+- choose all tier names in "by tier names" 
+- have everything in output options unselected 
+- include time column for: begin time, end time, duration 
+- include time format: msec
+
+```{r}
+# drop information about interaction partner (is contained in the tier information already)
+ASL$V2 <- NULL 
+
+# relabel column names 
+ASL <- dplyr::rename(ASL,
+  tier = V1,
+  onset_ms = V3,
+  offset_ms = V4,
+  duration_ms = V5,
+  label = V6)
+
+# change tier names to not contain spaces 
+ASL$tier <- gsub(" ", "_", ASL$tier)
+```
+
+
+# inhand
+```{r}
+# safe trial time information 
+trial_time_onset_inhand <- inhand$trial_time.onset[1]
+trial_time_offset_inhand <- inhand$trial_time.offset[1]
+
+# delete trial information from inhand file 
+inhand$trial_time.ordinal <- NULL 
+inhand$trial_time.onset <- NULL 
+inhand$trial_time.offset <- NULL 
+inhand$trial_time.code01 <- NULL 
+inhand$X <- NULL 
+
+# go from wide to long 
+inhand_long <- pivot_longer(inhand,
+  cols = matches("^(child|parent)_(left|right)\\."),
+  names_to = c("tier", "hand", ".value"),
+  names_pattern = "^(child|parent)_(left|right)\\.(.*)$", 
+)  |>
+  tidyr::drop_na(ordinal, onset, offset, roi) #drop empty parts
+
+# relabel tier column 
+inhand_long$tier <- paste0("inhand_", ifelse(inhand_long$tier == "parent", "adult", inhand_long$tier))
+
+# change column names
+inhand_long <- dplyr::rename(inhand_long, onset_ms = onset, offset_ms = offset, label = roi)
+
+# change labels from code to object names 
+inhand_long$label <- ifelse(inhand_long$label %in% dictionary$code, dictionary$object[match(inhand_long$label, dictionary$code)], as.character(inhand_long$label))
+```
+
+
+
+# roi
+```{r}
+# safe trial time information 
+trial_time_onset_roi <- roi$trial_time.onset[1]
+trial_time_offset_roi <- roi$trial_time.offset[1]
+
+# delete trial information from roi file 
+roi$trial_time.ordinal <- NULL 
+roi$trial_time.onset <- NULL 
+roi$trial_time.offset <- NULL 
+roi$trial_time.code01 <- NULL 
+roi$X <- NULL 
+
+# go from wide to long 
+roi_long <- tidyr::pivot_longer(
+  roi,
+  cols = tidyselect::everything(),
+  names_to = c("tier", ".value"),
+  names_pattern = "^(child_roi|parent_roi)\\.(.*)$"
+) |>
+  tidyr::drop_na(ordinal, onset, offset, roi) #drop empty parts
+
+# replace parent by adult
+roi_long$tier[roi_long$tier == "parent_roi"] <- "adult_roi"
+
+# change column names
+roi_long <- dplyr::rename(roi_long, onset_ms = onset, offset_ms = offset, label = roi)
+
+# change labels from code to object names 
+roi_long$label <- ifelse(roi_long$label %in% dictionary$code, dictionary$object[match(roi_long$label, dictionary$code)], as.character(roi_long$label))
+```
