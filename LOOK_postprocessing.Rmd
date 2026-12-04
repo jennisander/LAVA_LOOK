@@ -15,16 +15,16 @@ The goal of this script is creating a comprehensive dataframe of all collected d
 
 The acquired consists of the following files and file types: 
 
-files per participant and task
+files per participant and task (event based information)
 - ASL annotations for each participant session and task, called ASL_XXX_YYY.txt (exported as tab-delimited from ASL_XXX_YYY.eaf)
 - touch annotations for each participant session and task, called inhand_XXX_YYY.csv (exported from the inhand_XXX_YYY.opf)
 - gaze location annotations for each participant session and task, called roi_XXX_YYY.csv (exported from the roi_XXX_YYY.opf)
 
-files containing information across all participants
-- object and face tracking information for all participant across all tasks, called obj_face_tracking.txt
-- a participant overview file called participant_info.txt
+files containing information across all participants 
+- object and face tracking information for all participant across all tasks, called obj_face_tracking.txt (frame based)
+- a participant overview file called participant_info.txt (participant based information)
 
-participant and task independent information
+participant and task independent information (independent)
 - dictionary listing the different object label variations and object numnbers called dictionary.txt
 
 
@@ -62,6 +62,15 @@ knitr::opts_knit$set(root.dir = normalizePath(dirname(dirname(script_path)), mus
 ```
 
 
+# values to be defined 
+```{r}
+
+# set definitions
+frame_rate <- 30 # frames per second
+fixation_merge <- 100 # ms - the maximum time window between two fixations with no other fixation taking place for us to merge them to become one 
+```
+
+
 
 # Load data
 ```{r}
@@ -74,6 +83,9 @@ ASL <- read.delim("/Users/jennifersander/Documents/Projects/LAVA_LOOK/annotation
                   quote = "", comment.char = "", fill = TRUE, stringsAsFactors = FALSE, check.names = FALSE)
 
 dictionary <- read.delim("/Users/jennifersander/Documents/Projects/LAVA_LOOK/LAVA_LOOK/dictionary.txt", header = TRUE, sep = "")
+
+tracking_data <- read.delim("/Users/jennifersander/Documents/Projects/LAVA_LOOK/Tracking_data/obj_face_tracking.txt", header = TRUE, sep = "\t",
+                  quote = "", comment.char = "", fill = TRUE, stringsAsFactors = FALSE, check.names = FALSE)
 ```
 
 # ASL annotations
@@ -101,7 +113,8 @@ ASL$tier <- gsub(" ", "_", ASL$tier)
 ```
 
 
-# inhand
+# Touch
+## inhand data clean-up
 ```{r}
 # safe trial time information 
 trial_time_onset_inhand <- inhand$trial_time.onset[1]
@@ -114,13 +127,19 @@ inhand$trial_time.offset <- NULL
 inhand$trial_time.code01 <- NULL 
 inhand$X <- NULL 
 
+# revisit later - for now we decide to delete ordinal information
+inhand$child_left.ordinal <- NULL 
+inhand$child_right.ordinal <- NULL 
+inhand$parent_left.ordinal <- NULL 
+inhand$parent_right.ordinal <- NULL 
+
 # go from wide to long 
 inhand_long <- pivot_longer(inhand,
   cols = matches("^(child|parent)_(left|right)\\."),
   names_to = c("tier", "hand", ".value"),
   names_pattern = "^(child|parent)_(left|right)\\.(.*)$", 
 )  |>
-  tidyr::drop_na(ordinal, onset, offset, roi) #drop empty parts
+  tidyr::drop_na(onset, offset, roi) #drop empty parts
 
 # relabel tier column 
 inhand_long$tier <- paste0("inhand_", ifelse(inhand_long$tier == "parent", "adult", inhand_long$tier))
@@ -128,13 +147,86 @@ inhand_long$tier <- paste0("inhand_", ifelse(inhand_long$tier == "parent", "adul
 # change column names
 inhand_long <- dplyr::rename(inhand_long, onset_ms = onset, offset_ms = offset, label = roi)
 
+# add duration 
+inhand_long$duration_ms <- inhand_long$offset_ms-inhand_long$onset_ms
+
 # change labels from code to object names 
 inhand_long$label <- ifelse(inhand_long$label %in% dictionary$code, dictionary$object[match(inhand_long$label, dictionary$code)], as.character(inhand_long$label))
 ```
 
+## correcting handedness information for touch annotations when overlapping 
+Child and Caregiver may hold objects in either hand, left or right, or in both at the same time. 
+Annotations were done separately for each hand. However, we can merge this information and indicate handedness by indicating hand == both. 
+
+ATTENTION - this changes the duration of touch events and makes them shorter, if they consist of a switch between left, right, and both. 
+If one aims to analyse touch duration, this may be influencing the results. 
+```{r}
+# Keep valid left- and right-hand intervals
+inhand_groups <- inhand_long |>
+  dplyr::filter(hand %in% c("left", "right"), !is.na(onset_ms), !is.na(offset_ms)) |>
+  # Process each tier and label separately
+  dplyr::group_by(tier, label) |>  dplyr::group_split()
+
+# Create a list to collect the split interval rows
+inhand_rows <- list()
+
+# Loop through each tier/label group
+for (d in inhand_groups) {
+
+  # Find every point where an interval starts or ends
+  # Adding 1 makes the millisecond endpoints inclusive
+  cuts <- sort(unique(c(d$onset_ms, d$offset_ms + 1)))
+
+  # Loop over the segments between consecutive points
+  for (i in seq_len(length(cuts) - 1)) {
+    segment_start <- cuts[i]
+    segment_end <- cuts[i + 1] - 1
+
+    # Find intervals that cover this entire segment
+    active <- which(d$onset_ms <= segment_start & d$offset_ms >= segment_end)
+
+    # Skip segments not covered by an interval
+    if (length(active) == 0) next
+
+    # Identify which hands are active during this segment
+    active_hands <- unique(as.character(d$hand[active]))
+
+    # Start with one of the active rows and update its interval
+    new_row <- d[active[1], , drop = FALSE]
+    new_row$onset_ms <- segment_start
+    new_row$offset_ms <- segment_end
+    new_row$duration_ms <- segment_end - segment_start
+
+    # Label the segment as both if both hands are active;
+    # otherwise retain the single active hand
+    new_row$hand <- if (all(c("left", "right") %in% active_hands)) {
+      "both"
+    } else {
+      active_hands[1]
+    }
+
+    # If multiple events overlap and event_id exists, keep their IDs
+    if ("event_id" %in% names(d) && length(active) > 1) {
+      new_row$event_id <- paste(d$event_id[active], collapse = ";")
+    }
+
+    # Add the completed segment to the list
+    inhand_rows[[length(inhand_rows) + 1]] <- new_row
+  }
+}
+
+# Combine the segments into a data frame and sort by tier and onset
+inhand_long <- dplyr::bind_rows(inhand_rows) |>
+  dplyr::arrange(tier, onset_ms)
 
 
-# roi
+
+
+```
+
+
+# Gaze data 
+## roi data clean-up
 ```{r}
 # safe trial time information 
 trial_time_onset_roi <- roi$trial_time.onset[1]
@@ -147,6 +239,10 @@ roi$trial_time.offset <- NULL
 roi$trial_time.code01 <- NULL 
 roi$X <- NULL 
 
+# revisit later - for now we decide to delete ordinal information
+roi$child_roi.ordinal <- NULL
+roi$parent_roi.ordinal <- NULL 
+
 # go from wide to long 
 roi_long <- tidyr::pivot_longer(
   roi,
@@ -154,7 +250,7 @@ roi_long <- tidyr::pivot_longer(
   names_to = c("tier", ".value"),
   names_pattern = "^(child_roi|parent_roi)\\.(.*)$"
 ) |>
-  tidyr::drop_na(ordinal, onset, offset, roi) #drop empty parts
+  tidyr::drop_na(onset, offset, roi) #drop empty parts
 
 # replace parent by adult
 roi_long$tier[roi_long$tier == "parent_roi"] <- "adult_roi"
@@ -162,6 +258,191 @@ roi_long$tier[roi_long$tier == "parent_roi"] <- "adult_roi"
 # change column names
 roi_long <- dplyr::rename(roi_long, onset_ms = onset, offset_ms = offset, label = roi)
 
+# add duration
+roi_long$duration_ms <- roi_long$offset_ms-roi_long$onset_ms
+
 # change labels from code to object names 
 roi_long$label <- ifelse(roi_long$label %in% dictionary$code, dictionary$object[match(roi_long$label, dictionary$code)], as.character(roi_long$label))
 ```
+
+## Merging short fixations with no interruptions together
+```{r}
+# sort ascendingly (should be already the case, this is a double-check)
+roi_long <- dplyr::arrange(roi_long, onset_ms)
+```
+
+### Child gaze merging
+```{r}
+# subset child gaze 
+child_roi_long <- subset.data.frame(roi_long, roi_long$tier=="child_roi")
+
+# identify last row and then go through all rows
+max_row <- nrow(child_roi_long)
+
+# going from last row to first row and merge fixations
+while (max_row >= 2) {
+  gap <- child_roi_long$onset_ms[max_row] - child_roi_long$offset_ms[max_row-1] #calculate time between two annotations
+
+  same_label <- !is.na(child_roi_long$label[max_row]) && !is.na(child_roi_long$label[max_row - 1]) &&
+    as.character(child_roi_long$label[max_row]) ==as.character(child_roi_long$label[max_row - 1]) # do they have the same label? 
+
+  # only if gap is smaller than fixation_merge and they share a label, merge them. 
+  if (!is.na(gap) && gap <= fixation_merge && same_label) { 
+    # merge information from both rows together 
+    child_roi_long$offset_ms[max_row - 1] <- child_roi_long$offset_ms[max_row]
+    # delete old last row if merge is taking place 
+    child_roi_long <- child_roi_long[-max_row, , drop = FALSE]
+  }
+
+  # reduce number of max rows, to go through it from last to first row 
+  max_row <- max_row - 1
+}
+
+# redo rownames 
+rownames(child_roi_long) <- NULL
+```
+
+
+### Adult gaze merging
+```{r}
+# subset adult gaze
+adult_roi_long <- subset.data.frame(roi_long, roi_long$tier=="adult_roi")
+
+# identify last row and then go through all rows
+max_row <- nrow(adult_roi_long)
+
+# going from last row to first row and merge fixations
+while (max_row >= 2) {
+  gap <- adult_roi_long$onset_ms[max_row] - adult_roi_long$offset_ms[max_row-1] #calculate time between two annotations
+
+  same_label <- !is.na(adult_roi_long$label[max_row]) && !is.na(adult_roi_long$label[max_row - 1]) &&
+    as.character(adult_roi_long$label[max_row]) ==as.character(adult_roi_long$label[max_row - 1]) # do they have the same label? 
+
+  # only if gap is smaller than fixation_merge and they share a label, merge them. 
+  if (!is.na(gap) && gap <= fixation_merge && same_label) { 
+    # merge information from both rows together 
+    adult_roi_long$offset_ms[max_row - 1] <- adult_roi_long$offset_ms[max_row]
+    # delete old last row if merge is taking place 
+    adult_roi_long <- adult_roi_long[-max_row, , drop = FALSE]
+  }
+
+  # reduce number of max rows, to go through it from last to first row 
+  max_row <- max_row - 1
+}
+
+# redo rownames 
+rownames(adult_roi_long) <- NULL
+
+
+```
+
+## remerge gaze information
+```{r}
+roi_long <- dplyr::bind_rows(child_roi_long, adult_roi_long)
+```
+
+# row-bind all event-based annotations together
+```{r}
+event_based <- dplyr::bind_rows(ASL, inhand_long, roi_long)
+```
+
+# frame-based information
+## mutate event-based to frame-based 
+```{r}
+# create timebin dataframe, based on frame-rate and onset and offset of trial
+# create onset times from trial information 
+timebin_df <- data.frame(frame_onset = seq(from = trial_time_onset_inhand, to = trial_time_offset_inhand, by = 1000/frame_rate))
+# delete last onset to have the last offset be the trial-time-offset 
+timebin_df <- timebin_df[-nrow(timebin_df), , drop = FALSE]
+# set offsets 
+timebin_df$frame_offset <- c(timebin_df$frame_onset[2:nrow(timebin_df)]-0.1, trial_time_offset_inhand)
+
+# distribute frame numbers 
+timebin_df$frame <- seq_len(nrow(timebin_df))
+
+# merge timebin information and event based dataframe to one
+events_frame_based <- event_based |>
+  dplyr::mutate(event_id = dplyr::row_number()) |> #add event id to have uniquely identifyable information
+  dplyr::cross_join(
+    dplyr::select(timebin_df, frame, frame_onset, frame_offset) # cross with timebin df
+  ) |>
+  dplyr::filter(frame_onset > onset_ms, frame_onset <= offset_ms) |> # by time match 
+  dplyr::arrange(event_id, frame)
+
+```
+
+
+# wide format dataframe event frame-based
+
+```{r}
+# Start with the event-level data and sort events within each frame and tier.
+# This makes the numbering of multiple same-tier events in a frame consistent.
+event_wide <- events_frame_based |> dplyr::arrange(frame, tier, onset_ms) |>
+
+  # Within each frame and tier, number events 1, 2, 3, ...
+  # The first event keeps the original tier name; later events get a suffix
+  # such as "inhand_adult_2".
+  dplyr::group_by(frame, tier) |> dplyr::mutate(occurrence = dplyr::row_number(),
+                  tier_column = ifelse(occurrence == 1, tier, paste0(tier, "_", occurrence))) |> dplyr::ungroup() |>
+
+  # Keep the frame information and event columns needed for the wide format.
+  dplyr::select(frame, frame_onset, frame_offset, tier_column, onset_ms, offset_ms, duration_ms, label, hand, event_id) |>
+
+  # Make one row per frame.
+  # Each tier (and numbered duplicate tier) gets its own set of columns,
+  # for example "inhand_adult_onset_ms" and "inhand_adult_2_onset_ms".
+  tidyr::pivot_wider(id_cols = c(frame, frame_onset, frame_offset),
+                     names_from = tier_column,
+                     values_from = c( onset_ms, offset_ms, duration_ms, label, hand, event_id),
+                     names_glue = "{tier_column}_{.value}")
+
+
+# Find all columns ending in "_hand".
+hand_cols <- grep("_hand$", names(event_wide), value = TRUE)
+
+# Keep hand columns only for inhand_adult and inhand_child,
+# including numbered versions such as "inhand_adult_2_hand".
+keep_hand_cols <- grep("^inhand_(adult|child)(_\\d+)?_hand$", hand_cols, value = TRUE)
+
+# Remove hand columns for all other tiers.
+event_wide <- event_wide |> dplyr::select(-dplyr::all_of(setdiff(hand_cols, keep_hand_cols)))
+
+
+# These columns identify each frame and should stay at the start of the data.
+id_cols <- c("frame", "frame_onset", "frame_offset")
+
+# Get the tier names from the event columns by removing their measurement
+# suffixes, such as "_onset_ms" or "_label".
+# This also picks up numbered tiers, e.g. "inhand_adult_2".
+tier_names <- unique(sub("_(onset_ms|offset_ms|duration_ms|label|hand|event_id)$", "", setdiff(names(event_wide), id_cols)))
+
+# Specify the order in which each tier's measurement columns should appear.
+metric_order <- c("onset_ms", "offset_ms", "duration_ms", "label", "hand", "event_id")
+
+# Create the desired column order, grouping all columns for each tier together.
+ordered_cols <- unlist(lapply(tier_names, function(tier_name) {
+  paste0(tier_name, "_", metric_order)
+  })
+)
+
+# Put the frame columns first, followed by each tier's columns together.
+# any_of() skips columns that are absent, such as hand columns for non-inhand tiers.
+# Finally, sort the rows by frame number.
+event_wide <- event_wide |> dplyr::select(dplyr::all_of(id_cols), dplyr::any_of(ordered_cols)) |> dplyr::arrange(frame)
+```
+
+
+
+## add frame based information 
+```{r}
+# add ms time information
+tracking_data$frame_onset <- tracking_data$time_sec*1000
+
+# merge data together
+fully_frame_based_wide <- merge(tracking_data, event_wide)
+
+# sort columns to desired order
+fully_frame_based_wide <- dplyr::relocate(fully_frame_based_wide, participant_number, task_number, frame, time_sec, frame_onset, frame_offset)
+```
+
+
