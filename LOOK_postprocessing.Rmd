@@ -18,8 +18,9 @@ The acquired consists of the following files and file types in sub-folders:
 
 1) sub-folder called annotation_data: files per participant and task (event based information)
 - ASL annotations for each participant session and task, called ASL_XXX_YYY.txt (exported as tab-delimited from ASL_XXX_YYY.eaf)
-- touch annotations for each participant session and task, called inhand_XXX_YYY.csv (exported from the inhand_XXX_YYY.opf)
+- touch annotations for each participant session and task, called inhand_XXX_YYY.csv (exported from the inhand_XXX_YYY.opf OR from the gesture_XXX_YYY.opf if it is a book reading file!!)
 - gaze location annotations for each participant session and task, called roi_XXX_YYY.csv (exported from the roi_XXX_YYY.opf)
+- book page annotations for all book reading files, called pages_XXX_YYY.csv (exported from the pages_XXX_YYY.opf)
 
 2) sub-folder called participant_info_tracking_data: files containing information across all participants
 - object and face tracking information for all participant across all tasks, called obj_face_tracking.txt (frame based)
@@ -31,7 +32,7 @@ in the main analysis folder: participant and task independent information (indep
 XXX represents the task number, e.g. 371 for toy play 
 YYY represents the participant number, e.g. 881 for participant dyad 881
 
-## 0.2 Task number dictionary
+k## 0.2 Task number dictionary
 371 - Free Toy Play 
 373 - Peanut Butter and Jelly Sandwich making task 
 381 - Book Reading 'Spot'
@@ -65,6 +66,7 @@ library('xml2')
 # - inhand_XXX_YYY.csv 
 # - roi_XXX_YYY.csv
 # - ASL_XXX_YYY.txt 
+# - pages_XXX_YYY.txt (FOR ALL BOOK READING FILES)
 # where XXX represents the task number and YYY the participant number
 
 # 2) a folder called participant_info_tracking_data 
@@ -84,7 +86,7 @@ knitr::opts_knit$set(root.dir = script_path)
 # set definitions
 frame_rate <- 30 # frames per second
 fixation_merge <- 67 # ms - the maximum time window between two fixations with no other fixation taking place for us to merge them to become one 66.6666 = 2 frames, so we choose 67ms.
-tasks_to_include <- c(371) # use Task number dictionary to define the tasks you want to include or exclude 
+tasks_to_include <- c(381) # use Task number dictionary to define the tasks you want to include or exclude 
 
 # Task number dictionary
 # 371 - Free Toy Play 
@@ -245,6 +247,12 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
     inhand$child_right.ordinal <- NULL 
     inhand$parent_left.ordinal <- NULL 
     inhand$parent_right.ordinal <- NULL 
+    
+    # adjustment for book reading
+    if(!current_task=="371"){
+      names(inhand) <- gsub("target_obj", "roi", names(inhand), fixed = TRUE)
+    } 
+           
 
     # # go from wide to long 
     inhand_long <- inhand |>
@@ -265,7 +273,8 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
     inhand_long$duration_ms <- inhand_long$offset_ms-inhand_long$onset_ms
 
     # change labels from code to object names 
-    inhand_long$label <- ifelse(inhand_long$label %in% dictionary$code, dictionary$object[match(inhand_long$label, dictionary$code)],
+    inhand_long$label <- ifelse(inhand_long$label %in% dictionary$code,
+                                dictionary$object[match(inhand_long$label, dictionary$code)],
                                 as.character(inhand_long$label))
 
 
@@ -472,7 +481,72 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
 event_based <- dplyr::bind_rows(ASL_all, inhand_all_long, roi_all_long)
 ```
 
-# 4 trial information 
+# 4 book reading only
+```{r}
+# recolleciton of task numbers 
+# Task number dictionary
+# 371 - Free Toy Play 
+# 373 - Peanut Butter and Jelly Sandwich making task 
+# 381 - Book Reading 'Spot'
+# 382 - Book Reading 'Gorilla'
+# 383 - Book Reading 'Walking'
+# 384 - Book Reading 'Construction'
+
+# do this only if task includes book reading
+if (any(c("381", "382","383", "384") %in% as.character(tasks_to_include))) {
+  
+  # create a task to include list without toy play 
+  tasks_to_loop <- tasks_to_include[!tasks_to_include %in% c(371, 372)]
+  
+  for(i in 1:nrow(participant_info)){ #loop through all participants in participant_info 
+  for(t in 1:length(tasks_to_loop)){ # loop through all tasks we want to include data for as defined in tasks_to_loop
+    
+    # define current participant 
+    current_participant <- participant_info$participant_number[i]
+    current_task <- tasks_to_loop[t]
+    
+  # define file path 
+    pages_file <- file.path(script_path, "annotation_data", paste0("pages_", current_task, "_",
+                                                                   current_participant, ".csv"))
+
+    # check if file exists, and if it doesn't exist (because child did not do task or has not yet been annotated), skip
+    if (!file.exists(pages_file)) {
+      message("File not found; skipping: ", pages_file) 
+      next
+    }
+    
+    # if file exists, load
+    pages <- read.csv(file = pages_file)
+    
+    
+    # delete unnecessary columns
+    pages$pages.ordinal <- NULL 
+    pages$X <- NULL
+    
+    # relabel column names 
+    pages <- dplyr::rename(pages,
+                         onset_ms = pages.onset,
+                         offset_ms = pages.offset,
+                         label = pages.code01)
+    
+    # add identifying information
+    pages$participant_number <- current_participant
+    pages$task <- current_task 
+    pages$duration_ms <- pages$offset_ms-pages$onset_ms
+    pages$tier <- "pages"
+    
+    # rbind to the event dataframe
+    event_based <- rbind(event_based, pages)
+    
+    
+    }
+  }
+}
+
+  
+```
+
+# 5 trial information 
 ```{r}
 # identify columns for transformation
 id_cols <- setdiff(names(participant_info_long_trial_info), c("behaviour", "trial_onset", "trial_offset"))
@@ -505,8 +579,8 @@ participant_trial_info_wide$trial_offset <- ifelse(participant_trial_info_wide$d
                                                          participant_trial_info_wide$roi_trial_offset))
 ```
 
-# 5 frame-based information
-## 5.1 mutate event-based to frame-based 
+# 6 frame-based information
+## 6.1 mutate event-based to frame-based 
 ```{r}
 # look through the list of all trials and create timebins, merge together, exclude data outside of trial
 for(i in 1:nrow(participant_trial_info_wide)){
@@ -562,7 +636,7 @@ for(i in 1:nrow(participant_trial_info_wide)){
 ```
 
 
-## 5.2 wide format dataframe event frame-based
+## 6.2 wide format dataframe event frame-based
 ```{r}
 # get the columns that stay
 frame_cols <- c("frame_onset", "frame_offset", "frame", "trial_name", "participant_number", "task")
@@ -592,9 +666,15 @@ events_frame_based_all_wide <- all_frames |>
 ```
 
 
+```{r}
+# test qwtf
+# {events_frame_based_all} |> dplyr::summarise(n = dplyr::n(), .by = c(frame_onset, frame_offset, frame, trial_name, participant_number, task, tier)) |>dplyr::filter(n > 1L)
+```
 
 
-## 5.3 add frame based information (object and face tracking)
+
+
+## 6.3 add frame based information (object and face tracking)
 ```{r}
 # add ms time information
 tracking_data$frame_onset <- round(tracking_data$time_sec*1000, digits = 4)
@@ -609,4 +689,22 @@ fully_frame_based_wide <- merge(tracking_data, events_frame_based_all_wide, all.
 fully_frame_based_wide <- dplyr::relocate(fully_frame_based_wide, participant_number, task_number, frame, time_sec, frame_onset, frame_offset)
 ```
 
+
+# 7 deducting variables: mutual gaze, shared gaze, touch overlap 
+```{r}
+# add mutual gaze 
+# we consider the label 'face' as mutual gaze
+fully_frame_based_wide$mutual_gaze <- ifelse((fully_frame_based_wide$adult_roi_label== "face" & fully_frame_based_wide$child_roi_label == "face"), 1, 0)
+
+# add gaze overlap onto an object 
+fully_frame_based_wide$gaze_overlap <- ifelse((!fully_frame_based_wide$adult_roi_label== "face" &
+                                       !fully_frame_based_wide$adult_roi_label== "hand child" &
+                                       !fully_frame_based_wide$adult_roi_label== "body" &
+                                       !fully_frame_based_wide$child_roi_label == "face" &
+                                       !fully_frame_based_wide$child_roi_label == "hand parent" &
+                                       !fully_frame_based_wide$child_roi_label == "body" &
+             fully_frame_based_wide$adult_roi_label == fully_frame_based_wide$child_roi_label),
+             1, 0)
+
+```
 
