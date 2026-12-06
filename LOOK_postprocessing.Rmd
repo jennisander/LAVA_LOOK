@@ -176,6 +176,8 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
   }
 }
 
+# remove helper dataframe for single participant
+remove(ASL)
 ```
 
 
@@ -230,7 +232,7 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
             participant_info_long_trial_info <- current_participant_info_long
           }
     
-
+    
     # delete trial information from inhand file 
     inhand$trial_time.ordinal <- NULL 
     inhand$trial_time.onset <- NULL 
@@ -244,17 +246,18 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
     inhand$parent_left.ordinal <- NULL 
     inhand$parent_right.ordinal <- NULL 
 
-    # go from wide to long 
-    inhand_long <- pivot_longer(inhand,
-      cols = matches("^(child|parent)_(left|right)\\."),
-      names_to = c("tier", "hand", ".value"),
-      names_pattern = "^(child|parent)_(left|right)\\.(.*)$", 
-    )  |>
-      tidyr::drop_na(onset, offset, roi) #drop empty parts
+    # # go from wide to long 
+    inhand_long <- inhand |>
+      tidyr::pivot_longer(
+        cols = tidyselect::matches("^(child|parent)_(left|right)\\."),
+        names_to = c("tier", ".value"),
+        names_pattern = "^((?:child|parent)_(?:left|right))\\.(.*)$"
+        ) |>
+      tidyr::drop_na(onset, offset, roi)
 
-    # relabel tier column 
-    inhand_long$tier <- paste0("inhand_", ifelse(inhand_long$tier == "parent", "adult", inhand_long$tier))
-
+    # Rename parent to adult and add the inhand_ prefix
+    inhand_long$tier <- paste0("inhand_", sub("^parent_", "adult_", inhand_long$tier))
+    
     # change column names
     inhand_long <- dplyr::rename(inhand_long, onset_ms = onset, offset_ms = offset, label = roi)
 
@@ -265,72 +268,6 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
     inhand_long$label <- ifelse(inhand_long$label %in% dictionary$code, dictionary$object[match(inhand_long$label, dictionary$code)],
                                 as.character(inhand_long$label))
 
-
-# correcting handedness information for touch annotations when overlapping 
-# Child and Caregiver may hold objects in either hand, left or right, or in both at the same time. 
-# Annotations were done separately for each hand. However, we can merge this information and indicate handedness by indicating hand == both. 
-
-# ATTENTION - this changes the duration of touch events and makes them shorter, if they consist of a switch between left, right, and both. 
-# If one aims to analyse touch duration, this may be influencing the results. 
-
-    
-    # Keep valid left- and right-hand intervals
-    inhand_groups <- inhand_long |>
-      dplyr::filter(hand %in% c("left", "right"), !is.na(onset_ms), !is.na(offset_ms)) |>
-      # Process each tier and label separately
-      dplyr::group_by(tier, label) |>  dplyr::group_split()
-
-    # Create a list to collect the split interval rows
-    inhand_rows <- list()
-
-    # Loop through each tier/label group
-    for (d in inhand_groups) {
-    
-      # Find every point where an interval starts or ends
-      # Adding 1 makes the millisecond endpoints inclusive
-      cuts <- sort(unique(c(d$onset_ms, d$offset_ms + 1)))
-
-      # Loop over the segments between consecutive points
-      for (b in seq_len(length(cuts) - 1)) {
-        segment_start <- cuts[b]
-        segment_end <- cuts[b + 1] - 1
-
-        # Find intervals that cover this entire segment
-        active <- which(d$onset_ms <= segment_start & d$offset_ms >= segment_end)
-    
-        # Skip segments not covered by an interval
-        if (length(active) == 0) next
-
-        # Identify which hands are active during this segment
-        active_hands <- unique(as.character(d$hand[active]))
-
-        # Start with one of the active rows and update its interval
-        new_row <- d[active[1], , drop = FALSE]
-        new_row$onset_ms <- segment_start
-        new_row$offset_ms <- segment_end
-        new_row$duration_ms <- segment_end - segment_start
-
-        # Label the segment as both if both hands are active;
-        # otherwise retain the single active hand
-        new_row$hand <- if (all(c("left", "right") %in% active_hands)) {
-          "both"
-        } else {
-          active_hands[1]
-        }
-
-        # If multiple events overlap and event_id exists, keep their IDs
-        if ("event_id" %in% names(d) && length(active) > 1) {
-          new_row$event_id <- paste(d$event_id[active], collapse = ";")
-        }
-
-        # Add the completed segment to the list
-        inhand_rows[[length(inhand_rows) + 1]] <- new_row
-      }
-    }
-
-    # Combine the segments into a data frame and sort by tier and onset
-    inhand_long <- dplyr::bind_rows(inhand_rows) |>
-    dplyr::arrange(tier, onset_ms)
 
   # add participant and task information
     inhand_long$participant_number <- participant_info$participant_number[i]
@@ -346,6 +283,12 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
   }
 }
 
+
+    # remove helper dataframes for single participant
+    remove(current_participant_info_long)
+    remove(inhand)
+    remove(inhand_long)
+    remove(trials)
 
 ```
 
@@ -515,14 +458,21 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
           }
   }
 }
+
+    # remove helper dataframe for single participant
+    remove(adult_roi_long)
+    remove(child_roi_long)
+    remove(roi)
+    remove(roi_long)
+    
 ```
 
-## 2.4 row-bind all event-based annotations together
+# 3 Event based dataframe - row-bind all event-based annotations together
 ```{r}
 event_based <- dplyr::bind_rows(ASL_all, inhand_all_long, roi_all_long)
 ```
 
-# processing trial information for use
+# 4 trial information 
 ```{r}
 # identify columns for transformation
 id_cols <- setdiff(names(participant_info_long_trial_info), c("behaviour", "trial_onset", "trial_offset"))
@@ -555,8 +505,8 @@ participant_trial_info_wide$trial_offset <- ifelse(participant_trial_info_wide$d
                                                          participant_trial_info_wide$roi_trial_offset))
 ```
 
-## 2.5 frame-based information
-### 2.5.1 mutate event-based to frame-based 
+# 5 frame-based information
+## 5.1 mutate event-based to frame-based 
 ```{r}
 # look through the list of all trials and create timebins, merge together, exclude data outside of trial
 for(i in 1:nrow(participant_trial_info_wide)){
@@ -579,15 +529,6 @@ for(i in 1:nrow(participant_trial_info_wide)){
   
   # add trial information
   timebin_df$trial_name <- current_trial
-
-# merge timebin information and event based dataframe to one
-# events_frame_based <- event_based |>
-#   dplyr::mutate(event_id = dplyr::row_number()) |> #add event id to have uniquely identifyable information
-#   dplyr::cross_join(
-#     dplyr::select(timebin_df, frame, frame_onset, frame_offset) # cross with timebin df
-#   ) |>
-#   dplyr::filter(frame_onset > onset_ms, frame_onset <= offset_ms) |> # by time match 
-#   dplyr::arrange(event_id, frame)
 
   # new version because I think it deleted frames with no match! 
   event_matches <- event_based[event_based$participant_number==current_participant & event_based$task==current_task,] |>
@@ -614,185 +555,55 @@ for(i in 1:nrow(participant_trial_info_wide)){
           }
 }
 
+    # remove helper dataframe for single participant
+    remove(events_frame_based)
+    remove(timebin_df)
+
 ```
 
 
-# SOMETHING DOESN"T MATCH 
-the number of frames between the different subsets of event based information and frame based information does not make sense and needs fixing 
-### 2.5.2 wide format dataframe event frame-based
-
+## 5.2 wide format dataframe event frame-based
 ```{r}
-# widen without hand info
-events_frame_based_all_nohands <- events_frame_based_all[!(events_frame_based_all$tier=="inhand_child" | events_frame_based_all$tier=="inhand_adult"),]
+# get the columns that stay
+frame_cols <- c("frame_onset", "frame_offset", "frame", "trial_name", "participant_number", "task")
 
-# delete hand column
-events_frame_based_all_nohands$hand <- NULL 
-
-# column where the behaviour information is coming from 
-id_cols <- setdiff( names(events_frame_based_all_nohands),
-  c("tier", value_cols)
-)
-
-# identify columns needed to attach to the behaviours
+# get the columns that get attached to each behaviour label
 value_cols <- c("onset_ms", "offset_ms", "duration_ms", "label", "event_id")
 
-# long to wide 
-events_frame_based_all_wide_nohands <- events_frame_based_all_nohands |>
+# Keep every frame, including rows where tier is NA
+all_frames <- events_frame_based_all |> dplyr::distinct(dplyr::across(dplyr::all_of(frame_cols)))
+
+# Widen only rows that have an actual tier/event
+events_wide <- events_frame_based_all |>
   dplyr::filter(!is.na(tier)) |>
-  tidyr::pivot_wider(
-    id_cols = dplyr::all_of(id_cols),
+  dplyr::select(dplyr::all_of(frame_cols), tier, dplyr::all_of(value_cols)) |>
+  tidyr::pivot_wider(id_cols = dplyr::all_of(frame_cols),
     names_from = tier,
     values_from = dplyr::all_of(value_cols),
     names_glue = "{tier}_{.value}"
   )
 
+# Attach event columns to the complete frame list
+events_frame_based_all_wide <- all_frames |>
+  dplyr::left_join(events_wide, by = frame_cols) |>
+  dplyr::arrange(participant_number, task, trial_name, frame)
 
 
-
-
-# widen only hand data 
-events_frame_based_all_hands <- events_frame_based_all[(events_frame_based_all$tier=="inhand_child" | events_frame_based_all$tier=="inhand_adult"),]
-
-
-# column where the behaviour information is coming from 
-id_cols <- setdiff( names(events_frame_based_all_hands),
-  c("tier", value_cols)
-)
-
-# identify columns needed to attach to the behaviours
-value_cols <- c("onset_ms", "offset_ms", "duration_ms", "label", "event_id", "hand")
-
-
-# long to wide 
-events_frame_based_all_wide_hands <- events_frame_based_all_hands |>
-  dplyr::filter(!is.na(tier)) |>
-  tidyr::pivot_wider(
-    id_cols = dplyr::all_of(id_cols),
-    names_from = tier,
-    values_from = dplyr::all_of(value_cols),
-    names_glue = "{tier}_{.value}"
-  )
-
-test <- merge(events_frame_based_all_wide_nohands, events_frame_based_all_wide_hands, all = TRUE)
-
-
-# Use the original identifier columns, except hand, to identify each frame
-id_cols_no_hand <- setdiff(id_cols, "hand")
-
-# Remove hand from the already widened data, then collapse rows
-# that differ only by hand, keeping the first non-NA value per column
-event_cols <- setdiff(
-  names(events_frame_based_all_wide),
-  c(id_cols_no_hand, "hand")
-)
-
-events_frame_based_all_wide <- events_frame_based_all_wide |>
-  dplyr::select(-dplyr::any_of("hand")) |>
-  dplyr::group_by(dplyr::across(dplyr::all_of(id_cols_no_hand))) |>
-  dplyr::summarise(
-    dplyr::across(
-      dplyr::all_of(event_cols),
-      ~ .x[match(TRUE, !is.na(.x), nomatch = 1)]
-    ),
-    .groups = "drop"
-  )
-
-# From the original long data, keep hand information only for in-hand tiers.
-# If multiple hand values occur in a frame/tier, combine them with ";".
-hand_wide <- events_frame_based_all |>
-  dplyr::filter(
-    tier %in% c("inhand_adult", "inhand_child"),
-    !is.na(hand)
-  ) |>
-  dplyr::group_by(
-    dplyr::across(dplyr::all_of(id_cols_no_hand)),
-    tier
-  ) |>
-  dplyr::summarise(
-    hand = paste(unique(as.character(hand)), collapse = ";"),
-    .groups = "drop"
-  ) |>
-  tidyr::pivot_wider(
-    id_cols = dplyr::all_of(id_cols_no_hand),
-    names_from = tier,
-    values_from = hand,
-    names_glue = "{tier}_hand"
-  )
-
-# Add inhand_adult_hand and inhand_child_hand to the widened event data
-events_frame_based_all_wide <- events_frame_based_all_wide |>
-  dplyr::left_join(hand_wide, by = id_cols_no_hand)
-```
-
-`
-
-## OLD DOESN"T WORK ANYMORE
-```{r}
-# Start with the event-level data and sort events within each frame and tier.
-# This makes the numbering of multiple same-tier events in a frame consistent.
-event_wide <- events_frame_based |> dplyr::arrange(frame, tier, onset_ms) |>
-
-  # Within each frame and tier, number events 1, 2, 3, ...
-  # The first event keeps the original tier name; later events get a suffix
-  # such as "inhand_adult_2".
-  dplyr::group_by(frame, tier) |> dplyr::mutate(occurrence = dplyr::row_number(),
-                  tier_column = ifelse(occurrence == 1, tier, paste0(tier, "_", occurrence))) |> dplyr::ungroup() |>
-
-  # Keep the frame information and event columns needed for the wide format.
-  dplyr::select(frame, frame_onset, frame_offset, tier_column, onset_ms, offset_ms, duration_ms, label, hand, event_id) |>
-
-  # Make one row per frame.
-  # Each tier (and numbered duplicate tier) gets its own set of columns,
-  # for example "inhand_adult_onset_ms" and "inhand_adult_2_onset_ms".
-  tidyr::pivot_wider(id_cols = c(frame, frame_onset, frame_offset),
-                     names_from = tier_column,
-                     values_from = c( onset_ms, offset_ms, duration_ms, label, hand, event_id),
-                     names_glue = "{tier_column}_{.value}")
-
-
-# Find all columns ending in "_hand".
-hand_cols <- grep("_hand$", names(event_wide), value = TRUE)
-
-# Keep hand columns only for inhand_adult and inhand_child,
-# including numbered versions such as "inhand_adult_2_hand".
-keep_hand_cols <- grep("^inhand_(adult|child)(_\\d+)?_hand$", hand_cols, value = TRUE)
-
-# Remove hand columns for all other tiers.
-event_wide <- event_wide |> dplyr::select(-dplyr::all_of(setdiff(hand_cols, keep_hand_cols)))
-
-
-# These columns identify each frame and should stay at the start of the data.
-id_cols <- c("frame", "frame_onset", "frame_offset")
-
-# Get the tier names from the event columns by removing their measurement
-# suffixes, such as "_onset_ms" or "_label".
-# This also picks up numbered tiers, e.g. "inhand_adult_2".
-tier_names <- unique(sub("_(onset_ms|offset_ms|duration_ms|label|hand|event_id)$", "", setdiff(names(event_wide), id_cols)))
-
-# Specify the order in which each tier's measurement columns should appear.
-metric_order <- c("onset_ms", "offset_ms", "duration_ms", "label", "hand", "event_id")
-
-# Create the desired column order, grouping all columns for each tier together.
-ordered_cols <- unlist(lapply(tier_names, function(tier_name) {
-  paste0(tier_name, "_", metric_order)
-  })
-)
-
-# Put the frame columns first, followed by each tier's columns together.
-# any_of() skips columns that are absent, such as hand columns for non-inhand tiers.
-# Finally, sort the rows by frame number.
-event_wide <- event_wide |> dplyr::select(dplyr::all_of(id_cols), dplyr::any_of(ordered_cols)) |> dplyr::arrange(frame)
 ```
 
 
 
-### 2.5.3 add frame based information 
+
+## 5.3 add frame based information (object and face tracking)
 ```{r}
 # add ms time information
-tracking_data$frame_onset <- tracking_data$time_sec*1000
+tracking_data$frame_onset <- round(tracking_data$time_sec*1000, digits = 4)
+
+# round to allow for merging
+events_frame_based_all_wide$frame_onset <- round(events_frame_based_all_wide$frame_onset, digits = 4)
 
 # merge data together
-fully_frame_based_wide <- merge(tracking_data, event_wide)
+fully_frame_based_wide <- merge(tracking_data, events_frame_based_all_wide, all.y = TRUE)
 
 # sort columns to desired order
 fully_frame_based_wide <- dplyr::relocate(fully_frame_based_wide, participant_number, task_number, frame, time_sec, frame_onset, frame_offset)
