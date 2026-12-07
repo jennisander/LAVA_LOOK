@@ -18,9 +18,10 @@ The acquired consists of the following files and file types in sub-folders:
 
 1) sub-folder called annotation_data: files per participant and task (event based information)
 - ASL annotations for each participant session and task, called ASL_XXX_YYY.txt (exported as tab-delimited from ASL_XXX_YYY.eaf)
-- touch annotations for each participant session and task, called inhand_XXX_YYY.csv (exported from the inhand_XXX_YYY.opf OR from the gesture_XXX_YYY.opf if it is a book reading file!!)
 - gaze location annotations for each participant session and task, called roi_XXX_YYY.csv (exported from the roi_XXX_YYY.opf)
 - book page annotations for all book reading files, called pages_XXX_YYY.csv (exported from the pages_XXX_YYY.opf)
+and - if it is not a book reading session, so not 381-384 - 
+- touch annotations for each participant session and task, called inhand_XXX_YYY.csv (exported from the inhand_XXX_YYY.opf)
 
 2) sub-folder called participant_info_tracking_data: files containing information across all participants
 - object and face tracking information for all participant across all tasks, called obj_face_tracking.txt (frame based)
@@ -32,7 +33,7 @@ in the main analysis folder: participant and task independent information (indep
 XXX represents the task number, e.g. 371 for toy play 
 YYY represents the participant number, e.g. 881 for participant dyad 881
 
-k## 0.2 Task number dictionary
+## 0.2 Task number dictionary
 371 - Free Toy Play 
 373 - Peanut Butter and Jelly Sandwich making task 
 381 - Book Reading 'Spot'
@@ -63,7 +64,7 @@ library('xml2')
 
 # 1) a folder called annotation_data 
 # which should contain for each participant and each task that you want to include individual annotation files for: 
-# - inhand_XXX_YYY.csv 
+# - inhand_XXX_YYY.csv (NOT for book reading, tasks 381-384)
 # - roi_XXX_YYY.csv
 # - ASL_XXX_YYY.txt 
 # - pages_XXX_YYY.txt (FOR ALL BOOK READING FILES)
@@ -560,23 +561,27 @@ participant_trial_info_wide <- participant_info_long_trial_info |>
     names_glue = "{behaviour}_{.value}"
   )
 
-# calculate any differences between touch and gaze annotations
-participant_trial_info_wide$diff_onset <- participant_trial_info_wide$roi_trial_onset-participant_trial_info_wide$inhand_trial_onset
-participant_trial_info_wide$diff_offset <- participant_trial_info_wide$roi_trial_offset-participant_trial_info_wide$inhand_trial_offset
+# calculate any differences between touch and gaze annotations # only temporarily necessary
+# participant_trial_info_wide$diff_onset <- participant_trial_info_wide$roi_trial_onset-participant_trial_info_wide$inhand_trial_onset
+# participant_trial_info_wide$diff_offset <- participant_trial_info_wide$roi_trial_offset-participant_trial_info_wide$inhand_trial_offset
 
-# set trial information to use 
-# if no difference, use either, if difference positive, use inhand column, if value negative, use roi column
-participant_trial_info_wide$trial_onset <- ifelse(participant_trial_info_wide$diff_onset==0, 
-                                                  participant_trial_info_wide$inhand_trial_onset, 
-                                                  ifelse(participant_trial_info_wide$diff_onset>0,
-                                                         participant_trial_info_wide$inhand_trial_onset,
-                                                         participant_trial_info_wide$roi_trial_onset))
+# set trial information to use - only use if they do not differ
+ participant_trial_info_wide$trial_onset <- participant_trial_info_wide$roi_trial_onset
+ 
+participant_trial_info_wide$trial_offset <- participant_trial_info_wide$roi_trial_offset
 
-participant_trial_info_wide$trial_offset <- ifelse(participant_trial_info_wide$diff_offset==0, 
-                                                  participant_trial_info_wide$inhand_trial_offset, 
-                                                  ifelse(participant_trial_info_wide$diff_offset>0,
-                                                         participant_trial_info_wide$inhand_trial_offset,
-                                                         participant_trial_info_wide$roi_trial_offset))
+#only necessary if they differ! 
+# participant_trial_info_wide$trial_onset <- ifelse(participant_trial_info_wide$diff_onset==0, 
+#                                                   participant_trial_info_wide$inhand_trial_onset, 
+#                                                   ifelse(participant_trial_info_wide$diff_onset>0,
+#                                                          participant_trial_info_wide$inhand_trial_onset,
+#                                                          participant_trial_info_wide$roi_trial_onset))
+# 
+# participant_trial_info_wide$trial_offset <- ifelse(participant_trial_info_wide$diff_offset==0, 
+#                                                   participant_trial_info_wide$inhand_trial_offset, 
+#                                                   ifelse(participant_trial_info_wide$diff_offset>0,
+#                                                          participant_trial_info_wide$inhand_trial_offset,
+#                                                          participant_trial_info_wide$roi_trial_offset))
 ```
 
 # 6 frame-based information
@@ -664,14 +669,6 @@ events_frame_based_all_wide <- all_frames |>
 
 
 ```
-
-
-```{r}
-# test qwtf
-# {events_frame_based_all} |> dplyr::summarise(n = dplyr::n(), .by = c(frame_onset, frame_offset, frame, trial_name, participant_number, task, tier)) |>dplyr::filter(n > 1L)
-```
-
-
 
 
 ## 6.3 add frame based information (object and face tracking)
