@@ -87,7 +87,7 @@ knitr::opts_knit$set(root.dir = script_path)
 # set definitions
 frame_rate <- 30 # frames per second
 fixation_merge <- 67 # ms - the maximum time window between two fixations with no other fixation taking place for us to merge them to become one 66.6666 = 2 frames, so we choose 67ms.
-tasks_to_include <- c(381) # use Task number dictionary to define the tasks you want to include or exclude 
+tasks_to_include <- c(371, 381, 382, 383) # use Task number dictionary to define the tasks you want to include or exclude 
 
 # Task number dictionary
 # 371 - Free Toy Play 
@@ -116,7 +116,7 @@ participant_info <- read.delim(file = file.path(script_path, "/participant_info_
 
 # make participant data long format by adjusting the task information 
 participant_info_long <- participant_info |>
-  tidyr::pivot_longer(cols = dplyr::all_of(c("371", "373", "381", "382", "383", "384")), names_to = "task", values_to = "task_value")
+  tidyr::pivot_longer(cols = dplyr::all_of(c("371", "373", "381", "382", "383", "384")), names_to = "task_number", values_to = "task_value")
 
 ```
 
@@ -164,7 +164,7 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
     
     # add participant and task information
     ASL$participant_number <- participant_info$participant_number[i]
-    ASL$task <- tasks_to_include[t]
+    ASL$task_number <- tasks_to_include[t]
 
     # change tier names to not contain spaces 
     ASL$tier <- gsub(" ", "_", ASL$tier)
@@ -194,10 +194,10 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
     
     # define current participant 
     current_participant <- participant_info$participant_number[i]
-    current_task <- tasks_to_include[t]
+    current_task_number <- tasks_to_include[t]
     
   # define file path 
-    inhand_file <- file.path(script_path, "annotation_data", paste0("inhand_", current_task, "_",
+    inhand_file <- file.path(script_path, "annotation_data", paste0("inhand_", current_task_number, "_",
                                                                     current_participant, ".csv"))
 
     # check if file exists, and if it doesn't exist (because child did not do task or has not yet been annotated), skip
@@ -217,12 +217,12 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
     
     # safe it in a dataframe 
     trials <- data.frame(trial_names, trial_onset, trial_offset,
-                         participant_number = current_participant, task = current_task, behaviour = "inhand")
+                         participant_number = current_participant, task_number = current_task_number, behaviour = "inhand")
     
     # merge trial information back into the participant_info_long dataframe
     current_participant_info_long <- subset.data.frame(participant_info_long,
                                                        participant_info_long$participant_number == current_participant & 
-                                                         participant_info_long$task == current_task)
+                                                         participant_info_long$task_number == current_task_number)
     
     
     # merge information for this participant and task 
@@ -250,7 +250,7 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
     inhand$parent_right.ordinal <- NULL 
     
     # adjustment for book reading
-    if(!current_task=="371"){
+    if(!current_task_number=="371"){
       names(inhand) <- gsub("target_obj", "roi", names(inhand), fixed = TRUE)
     } 
            
@@ -281,7 +281,7 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
 
   # add participant and task information
     inhand_long$participant_number <- participant_info$participant_number[i]
-    inhand_long$task <- tasks_to_include[t]
+    inhand_long$task_number <- tasks_to_include[t]
 
     
     # create inhand_all_long file with all information 
@@ -312,10 +312,10 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
         
     # define current participant 
     current_participant <- participant_info$participant_number[i]
-    current_task <- tasks_to_include[t]
+    current_task_number <- tasks_to_include[t]
 
   # define file path 
-    roi_file <- file.path(script_path, "annotation_data", paste0("roi_", current_task, "_",
+    roi_file <- file.path(script_path, "annotation_data", paste0("roi_", current_task_number, "_",
                                                                     current_participant, ".csv"))
 
     # check if file exists, and if it doesn't exist (because child did not do task or has not yet been annotated), skip
@@ -335,12 +335,12 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
     
     # safe it in a dataframe 
     trials <- data.frame(trial_names, trial_onset, trial_offset,
-                         participant_number = current_participant, task = current_task, behaviour = "roi")
+                         participant_number = current_participant, task_number = current_task_number, behaviour = "roi")
     
     # merge trial information back into the participant_info_long dataframe
     current_participant_info_long <- subset.data.frame(participant_info_long,
                                                        participant_info_long$participant_number == current_participant & 
-                                                         participant_info_long$task == current_task)
+                                                         participant_info_long$task_number == current_task_number)
     
     
     # merge information for this participant and task 
@@ -457,7 +457,7 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
     
     # add participant and task information
     roi_long$participant_number <- participant_info$participant_number[i]
-    roi_long$task <- tasks_to_include[t]
+    roi_long$task_number <- tasks_to_include[t]
 
     
     # create child_roi_all_long file with all information 
@@ -504,10 +504,10 @@ if (any(c("381", "382","383", "384") %in% as.character(tasks_to_include))) {
     
     # define current participant 
     current_participant <- participant_info$participant_number[i]
-    current_task <- tasks_to_loop[t]
+    current_task_number <- tasks_to_loop[t]
     
   # define file path 
-    pages_file <- file.path(script_path, "annotation_data", paste0("pages_", current_task, "_",
+    pages_file <- file.path(script_path, "annotation_data", paste0("pages_", current_task_number, "_",
                                                                    current_participant, ".csv"))
 
     # check if file exists, and if it doesn't exist (because child did not do task or has not yet been annotated), skip
@@ -532,7 +532,7 @@ if (any(c("381", "382","383", "384") %in% as.character(tasks_to_include))) {
     
     # add identifying information
     pages$participant_number <- current_participant
-    pages$task <- current_task 
+    pages$task_number <- current_task_number 
     pages$duration_ms <- pages$offset_ms-pages$onset_ms
     pages$tier <- "pages"
     
@@ -592,7 +592,7 @@ for(i in 1:nrow(participant_trial_info_wide)){
   current_trial_onset <- participant_trial_info_wide$trial_onset[i]
   current_trial_offset <- participant_trial_info_wide$trial_offset[i]
   current_participant <- participant_trial_info_wide$participant_number[i]
-  current_task <- participant_trial_info_wide$task[i]
+  current_task_number <- participant_trial_info_wide$task_number[i]
   current_trial <- participant_trial_info_wide$trial_names[i]
   
   # create timebin dataframe, based on frame-rate and onset and offset of trial
@@ -601,7 +601,8 @@ for(i in 1:nrow(participant_trial_info_wide)){
   # delete last onset to have the last offset be the trial-time-offset 
   timebin_df <- timebin_df[-nrow(timebin_df), , drop = FALSE]
   # set offsets 
-  timebin_df$frame_offset <- c(timebin_df$frame_onset[2:nrow(timebin_df)]-0.1, current_trial_offset)
+  timebin_df$frame_offset <- c(timebin_df$frame_onset[2:nrow(timebin_df)]-0.0001, current_trial_offset)
+  timebin_df$frame_offset <- round(timebin_df$frame_offset, digits = 4)
 
   # distribute frame numbers 
   timebin_df$frame <- seq_len(nrow(timebin_df))
@@ -610,7 +611,7 @@ for(i in 1:nrow(participant_trial_info_wide)){
   timebin_df$trial_name <- current_trial
 
   # new version because I think it deleted frames with no match! 
-  event_matches <- event_based[event_based$participant_number==current_participant & event_based$task==current_task,] |>
+  event_matches <- event_based[event_based$participant_number==current_participant & event_based$task_number==current_task_number,] |>
     dplyr::mutate(event_id = dplyr::row_number()) |>
     dplyr::cross_join(dplyr::select(timebin_df, frame, frame_onset, frame_offset)) |>
     dplyr::filter(frame_onset > onset_ms, frame_onset <= offset_ms) |>
@@ -623,7 +624,7 @@ for(i in 1:nrow(participant_trial_info_wide)){
 
   # make sure the right info is there 
   events_frame_based$participant_number <- current_participant
-  events_frame_based$task <- current_task
+  events_frame_based$task_number <- current_task_number
 
   
       # create events_frame_based_all file with all information 
@@ -644,7 +645,7 @@ for(i in 1:nrow(participant_trial_info_wide)){
 ## 6.2 wide format dataframe event frame-based
 ```{r}
 # get the columns that stay
-frame_cols <- c("frame_onset", "frame_offset", "frame", "trial_name", "participant_number", "task")
+frame_cols <- c("frame_onset", "frame_offset", "frame", "trial_name", "participant_number", "task_number")
 
 # get the columns that get attached to each behaviour label
 value_cols <- c("onset_ms", "offset_ms", "duration_ms", "label", "event_id")
@@ -659,13 +660,14 @@ events_wide <- events_frame_based_all |>
   tidyr::pivot_wider(id_cols = dplyr::all_of(frame_cols),
     names_from = tier,
     values_from = dplyr::all_of(value_cols),
-    names_glue = "{tier}_{.value}"
+    names_glue = "{tier}_{.value}",
+    names_vary = "slowest"
   )
 
 # Attach event columns to the complete frame list
 events_frame_based_all_wide <- all_frames |>
   dplyr::left_join(events_wide, by = frame_cols) |>
-  dplyr::arrange(participant_number, task, trial_name, frame)
+  dplyr::arrange(participant_number, task_number, trial_name, frame)
 
 
 ```
