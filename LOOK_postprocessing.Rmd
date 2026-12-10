@@ -5,16 +5,12 @@ date: "2026-12-02"
 output: html_document
 ---
 
-```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = TRUE)
-```
-
 # 0 Information 
 ## 0.1 Files 
 This is the post-processing script for the LAVA Lab LOOK dataset. 
 The goal of this script is creating a comprehensive dataframe of all collected data that can be used for many different analyses.
 
-The acquired consists of the following files and file types in sub-folders: 
+The acquired data kconsists of the following files and file types in sub-folders: 
 
 1) sub-folder called annotation_data: files per participant and task (event based information)
 - ASL annotations for each participant session and task, called ASL_XXX_YYY.txt (exported as tab-delimited from ASL_XXX_YYY.eaf)
@@ -210,13 +206,13 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
     inhand <- read.csv(file = inhand_file)
 
     # safe trial time information 
-    trial_names <- c(unname(na.omit(inhand$trial_time.code01)))
-    trial_names <- trial_names[trimws(trial_names) != ""] # get rid of empty entries
+    trial_name <- c(unname(na.omit(inhand$trial_time.code01)))
+    trial_name <- trial_name[trimws(trial_name) != ""] # get rid of empty entries
     trial_onset <- c(unname(na.omit(inhand$trial_time.onset)))
     trial_offset <- c(unname(na.omit(inhand$trial_time.offset)))
     
     # safe it in a dataframe 
-    trials <- data.frame(trial_names, trial_onset, trial_offset,
+    trials <- data.frame(trial_name, trial_onset, trial_offset,
                          participant_number = current_participant, task_number = current_task_number, behaviour = "inhand")
     
     # merge trial information back into the participant_info_long dataframe
@@ -328,13 +324,13 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
     roi <- read.csv(file = roi_file)
     
    # safe trial time information 
-    trial_names <- c(unname(na.omit(roi$trial_time.code01)))
-    trial_names <- trial_names[trimws(trial_names) != ""] # get rid of empty entries
+    trial_name <- c(unname(na.omit(roi$trial_time.code01)))
+    trial_name <- trial_name[trimws(trial_name) != ""] # get rid of empty entries
     trial_onset <- c(unname(na.omit(roi$trial_time.onset)))
     trial_offset <- c(unname(na.omit(roi$trial_time.offset)))
     
     # safe it in a dataframe 
-    trials <- data.frame(trial_names, trial_onset, trial_offset,
+    trials <- data.frame(trial_name, trial_onset, trial_offset,
                          participant_number = current_participant, task_number = current_task_number, behaviour = "roi")
     
     # merge trial information back into the participant_info_long dataframe
@@ -593,7 +589,7 @@ for(i in 1:nrow(participant_trial_info_wide)){
   current_trial_offset <- participant_trial_info_wide$trial_offset[i]
   current_participant <- participant_trial_info_wide$participant_number[i]
   current_task_number <- participant_trial_info_wide$task_number[i]
-  current_trial <- participant_trial_info_wide$trial_names[i]
+  current_trial <- participant_trial_info_wide$trial_name[i]
   
   # create timebin dataframe, based on frame-rate and onset and offset of trial
   # create onset times from trial information 
@@ -672,8 +668,40 @@ events_frame_based_all_wide <- all_frames |>
 
 ```
 
+## 6.3 deducting variables: mutual gaze, shared gaze, touch overlap 
+```{r}
+# add mutual gaze 
+# we consider the label 'face' as mutual gaze
+events_frame_based_all_wide$mutual_gaze <- ifelse((events_frame_based_all_wide$adult_roi_label== "face" & events_frame_based_all_wide$child_roi_label == "face"), 1, 0)
 
-## 6.3 add frame based information (object and face tracking)
+# add gaze overlap onto an object 
+events_frame_based_all_wide$gaze_overlap <- ifelse((!events_frame_based_all_wide$adult_roi_label== "face" &
+                                       !events_frame_based_all_wide$adult_roi_label== "hand child" &
+                                       !events_frame_based_all_wide$adult_roi_label== "body" &
+                                       !events_frame_based_all_wide$child_roi_label == "face" &
+                                       !events_frame_based_all_wide$child_roi_label == "hand parent" &
+                                       !events_frame_based_all_wide$child_roi_label == "body" &
+             events_frame_based_all_wide$adult_roi_label == events_frame_based_all_wide$child_roi_label),
+             1, 0)
+
+```
+
+## 6.4 adding participant based information
+```{r}
+# delete columns no longer needed 
+participant_trial_info_wide$inhand_trial_onset <- NULL 
+participant_trial_info_wide$roi_trial_onset <- NULL 
+participant_trial_info_wide$inhand_trial_offset <- NULL 
+participant_trial_info_wide$roi_trial_offset <- NULL 
+participant_trial_info_wide$task_value <- NULL  
+
+## add information from participant_info_long_trial_info
+events_frame_based_all_wide <- merge(participant_trial_info_wide, events_frame_based_all_wide, all.y = TRUE, by = c("participant_number", "task_number", "trial_name"))
+
+```
+
+
+## 6.4 add frame based information (object and face tracking)
 ```{r}
 # add ms time information
 tracking_data$frame_onset <- round(tracking_data$time_sec*1000, digits = 4)
@@ -688,22 +716,21 @@ fully_frame_based_wide <- merge(tracking_data, events_frame_based_all_wide, all.
 fully_frame_based_wide <- dplyr::relocate(fully_frame_based_wide, participant_number, task_number, frame, time_sec, frame_onset, frame_offset)
 ```
 
-
-# 7 deducting variables: mutual gaze, shared gaze, touch overlap 
+# 7 save final dataframes 
 ```{r}
-# add mutual gaze 
-# we consider the label 'face' as mutual gaze
-fully_frame_based_wide$mutual_gaze <- ifelse((fully_frame_based_wide$adult_roi_label== "face" & fully_frame_based_wide$child_roi_label == "face"), 1, 0)
+# create new folder to save output 
+new_folder <- file.path(script_path, "output_postprocessing")
 
-# add gaze overlap onto an object 
-fully_frame_based_wide$gaze_overlap <- ifelse((!fully_frame_based_wide$adult_roi_label== "face" &
-                                       !fully_frame_based_wide$adult_roi_label== "hand child" &
-                                       !fully_frame_based_wide$adult_roi_label== "body" &
-                                       !fully_frame_based_wide$child_roi_label == "face" &
-                                       !fully_frame_based_wide$child_roi_label == "hand parent" &
-                                       !fully_frame_based_wide$child_roi_label == "body" &
-             fully_frame_based_wide$adult_roi_label == fully_frame_based_wide$child_roi_label),
-             1, 0)
+# create path only if folder does not exist yet 
+if (!dir.exists(new_folder)) {dir.create(new_folder, recursive = TRUE)}
 
+# separately save information of the participants and their trials that are included in this analysis
+write.table(participant_trial_info_wide, file=file.path(script_path, "/output_postprocessing/participant_info_postprocessing.txt"), sep = "\t", row.names = FALSE, quote = FALSE)
+
+# save the whole dataframe including ALL information 
+write.table(fully_frame_based_wide, file=file.path(script_path, "/output_postprocessing/fully_frame_based_wide.txt"), sep = "\t", row.names = FALSE, quote = FALSE)
+
+# save dataframe without tracking information attached 
+write.table(events_frame_based_all_wide, file=file.path(script_path, "/output_postprocessing/frame_based_wide_no_tracking.txt"), sep = "\t", row.names = FALSE, quote = FALSE)
 ```
 

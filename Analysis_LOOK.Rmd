@@ -1,0 +1,97 @@
+---
+title: "Analysis_LOOK"
+author: "Jennifer Sander"
+date: "2026-12-09"
+output: html_document
+---
+
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# 0 Information 
+## 0.1 Files 
+This is the analysis file of the LAVA Lab LOOK dataset. This script follows files created in the post-processing script LOOK_postprocessing.Rmd
+
+The goal of this script is to create an analysis baseline for many different analyses that can be done with the acquired and processed dataset. 
+
+The postprocessed data consists of 3 files: 
+1) kevents_frame_based_all_wide containing all interaction data (ASL, inhand, ROI, pages) of all participants and tasks included, and the participant information as listed in file 2) 
+2) participant_info_postprocessing.txt containing the participant and trial information only of the participant included in the postprocessed data 
+
+3) fully_frame_based_wide.txt containing all information from 1) and 2) but also including the face and object tracking data as contained in obj_face_tracking.txt, stemming from the LOOK_face_object_tracking.Rmd script -> THIS IS THE FULL DATASET file  
+
+## 0.2 Task number dictionary
+371 - Free Toy Play 
+373 - Peanut Butter and Jelly Sandwich making task 
+381 - Book Reading 'Spot'
+382 - Book Reading 'Gorilla'
+383 - Book Reading 'Walking'
+384 - Book Reading 'Construction'
+
+## 0.3 variable dictionary
+outside of this script, there exists a variable dictionary explaining the variable names and values and what they mean. 
+
+
+# 1 Preparation 
+```{r, include=FALSE}
+# empty environment
+rm(list = ls())
+
+# install & load Libraries
+# if not installed already, install 
+# install.packages('...')
+
+#else, load libraries
+#  library('stringr')
+# library('tidyr')
+# library('dplyr')
+# library('rstudioapi')
+# library('R.matlab')
+# library('xml2')
+
+# set working directory to the directory where the script is located. 
+# in the same folder should be the dictionary.txt file and two subfolders: 
+
+
+# identify file location of script
+script_path <-normalizePath(dirname(rstudioapi::getActiveDocumentContext()$path), mustWork = TRUE)
+knitr::opts_knit$set(root.dir = script_path)
+```
+
+
+
+
+
+
+# read in dataframe
+```{r}
+# read in participant info file as processed in LOOK_postprocessing.Rmd
+participant_info <- read.delim(file = file.path(script_path, "output_postprocessing/participant_info_postprocessing.txt"),
+                               header = TRUE, sep = "\t",check.names = FALSE)
+
+# read in all data frame based 
+fully_frame_based_wide <- read.delim(file = file.path(script_path, 
+"/output_postprocessing/fully_frame_based_wide.txt"),
+                               header = TRUE, sep = "\t",check.names = FALSE)
+
+# alternative, if tracking info not needed 
+events_frame_based_all_wide <- read.delim(file = file.path(script_path, 
+"/output_postprocessing/frame_based_wide_no_tracking.txt"),
+                               header = TRUE, sep = "\t",check.names = FALSE)
+
+
+```
+
+
+
+Tory asks: Could you please get me a figure of a scatterplot graphing durations of IX in adult gloss referring only to the 27 objects on the x-axis by the duration of child gaze on said object in a period of x seconds afterwards on the y-axis? Lmk!
+```{r}
+
+```
+
+
+
+
+
