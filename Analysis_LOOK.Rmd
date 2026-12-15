@@ -47,7 +47,7 @@ rm(list = ls())
 #  library('stringr')
 # library('tidyr')
 # library('dplyr')
-# library('rstudioapi')
+library('rstudioapi')
 # library('R.matlab')
 # library('xml2')
 
@@ -81,6 +81,7 @@ events_frame_based_all_wide <- read.delim(file = file.path(script_path,
 "/output_postprocessing/frame_based_wide_no_tracking.txt"),
                                header = TRUE, sep = "\t",check.names = FALSE)
 
+test <- subset.data.frame(fully_frame_based_wide, fully_frame_based_wide$child_roi_label=="hand parent")
 
 ```
 
@@ -88,6 +89,65 @@ events_frame_based_all_wide <- read.delim(file = file.path(script_path,
 
 Tory asks: Could you please get me a figure of a scatterplot graphing durations of IX in adult gloss referring only to the 27 objects on the x-axis by the duration of child gaze on said object in a period of x seconds afterwards on the y-axis? Lmk!
 ```{r}
+# behaviour time lock definitions
+timelock_behaviour_label <- "IX"
+timelock_behaviour_column <- c("Adult1_ASL_Gloss_Left_hand_label", "Adult1_ASL_Gloss_Right_hand_label")
+
+
+# 
+# # processing - subset by indicators above 
+# timelock_behaviour_df <- fully_frame_based_wide |>
+#   dplyr::filter(
+#     dplyr::if_any(
+#       dplyr::all_of(timelock_behaviour_column),
+#       ~ .x == timelock_behaviour_label
+#     )
+#   )
+#   
+#   
+
+
+
+
+
+
+# subset data frame
+pointing <- subset.data.frame(fully_frame_based_wide,  # data frame used
+                                           fully_frame_based_wide$Adult1_ASL_Gloss_Left_hand_label=="IX" |
+                                             fully_frame_based_wide$Adult1_ASL_Gloss_Right_hand_label=="IX") 
+
+
+# event based
+pointing <- pointing |>
+  dplyr::select(
+    Adult1_ASL_Gloss_Left_hand_label,
+    Adult1_ASL_Gloss_Left_hand_onset_ms,
+    Adult1_ASL_Gloss_Left_hand_offset_ms,
+    Adult1_ASL_Gloss_Right_hand_label,
+    Adult1_ASL_Gloss_Right_hand_onset_ms,
+    Adult1_ASL_Gloss_Right_hand_offset_ms,
+    participant_number,
+    task_number
+  ) |>
+  dplyr::distinct()
+
+
+# delete all annotations to self or co-interaction partner 
+gaze <- subset(fully_frame_based_wide, !child_roi_label %in% c("hand child", "hand parent", "body", "face"))
+
+# event based 
+gaze <-  gaze |>
+  dplyr::select(
+    child_roi_label,
+    child_roi_duration_ms,
+    participant_number,
+    task_number
+  ) |>
+  dplyr::distinct()
+
+
+
+
 
 ```
 

@@ -54,6 +54,7 @@ library('dplyr')
 library('rstudioapi')
 library('R.matlab')
 library('xml2')
+library('stringr')
 
 # set working directory to the directory where the script is located. 
 # in the same folder should be the dictionary.txt file and two subfolders: 
@@ -128,6 +129,7 @@ File has to be exported from ELAN. If it has not happened yet, do it in the foll
 - include time column for: begin time, end time, duration 
 - include time format: msec
 
+### 2.2.1 ASL annotations general processing 
 ```{r}
 # loop through all participants and tasks available and read in ASL data 
 
@@ -166,6 +168,8 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
     ASL$tier <- gsub(" ", "_", ASL$tier)
     
     
+    # utterance level information
+    
     # create ASL file with all information 
             if (exists("ASL_all")) {
           ASL_all <- rbind(ASL_all, ASL)
@@ -178,6 +182,79 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
 # remove helper dataframe for single participant
 remove(ASL)
 ```
+
+### 2.2.1 ASL utterance Level
+```{r}
+# Script snippet modified from Tory Sampson's analysis code
+
+# loop through ASL file by participant and task 
+
+for(i in 1:length(unique(ASL_all$participant_number))){
+  # subset by participant number 
+  ASL_dataframe <- subset.data.frame(ASL_all, ASL_all$participant_number==unique(ASL_all$participant_number)[i])
+  # loop through task numbers
+  for(b in 1:length(unique(ASL_dataframe$task_number))){
+    # subset by task number 
+
+    ASL_dataframe_test <- subset.data.frame(ASL_dataframe, ASL_dataframe$task_number==unique(ASL_dataframe$task_number)[b])
+    # get only rows of interest
+    ASL_dataframe_test <- subset.data.frame(ASL_dataframe_test, ASL_dataframe_test$tier=="Adult1_ASL_Gloss_Left_hand" |
+                                             ASL_dataframe_test$tier=="Adult1_ASL_Gloss_Right_hand")
+    
+
+    # filter groups
+    distinct_extract_df <- ASL_dataframe_test %>%
+      arrange(onset_ms, offset_ms) %>%
+      group_by(START_GROUP = round(onset_ms / 0.01) * 0.01, END_GROUP   = round(offset_ms   / 0.01) * 0.01) %>%
+    slice(1) %>%
+    ungroup() %>%
+    select(-START_GROUP, -END_GROUP)
+  
+    # create new utterances
+  utterance_df <- distinct_extract_df %>%
+    arrange(onset_ms) %>%
+    mutate(
+      gap = onset_ms - lag(offset_ms),
+      new_group = if_else(is.na(gap) | gap > 400, 1L, 0L),
+      group = cumsum(new_group)
+    ) %>%
+    group_by(group) %>%
+    summarise(
+      onset_ms = min(onset_ms),
+      offset_ms = max(offset_ms),
+      label = paste(label, collapse = " "),
+      .groups = "drop"
+    ) %>%
+    select(-group)
+  
+  # clean up utterances to contain no special characters
+  clean_utterance_df <- utterance_df %>%
+    mutate(
+      label = str_to_lower(str_remove_all(label, "['()_0-9\\-]"))
+    )
+    
+  # add missing values back into df to merge it back into the ASL dataframe 
+  clean_utterance_df$tier <- "glossutterance"
+  clean_utterance_df$duration_ms <- clean_utterance_df$offset_ms-clean_utterance_df$onset_ms
+  clean_utterance_df$participant_number <- unique(ASL_all$participant_number)[i]
+  clean_utterance_df$task_number <- unique(ASL_dataframe$task_number)[b]
+  
+  
+  #merge back into ASL_all
+  ASL_all <- rbind(ASL_all, clean_utterance_df)
+  
+  }
+}
+  
+# remove helper dataframe for single participant
+remove(ASL_dataframe)
+remove(ASL_dataframe_test)
+remove(utterance_df)
+remove(distinct_extract_df)
+remove(clean_utterance_df)
+```
+
+
 
 
 
@@ -359,6 +436,9 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
     # revisit later - for now we decide to delete ordinal information
     roi$child_roi.ordinal <- NULL
     roi$parent_roi.ordinal <- NULL 
+    
+    # change ROI labels to match our labels 
+    
     
     # go from wide to long 
     roi_long <- tidyr::pivot_longer(roi, cols = tidyselect::everything(), names_to = c("tier", ".value"),
@@ -559,7 +639,7 @@ participant_trial_info_wide <- participant_info_long_trial_info |>
 
 # calculate any differences between touch and gaze annotations # only temporarily necessary
 # participant_trial_info_wide$diff_onset <- participant_trial_info_wide$roi_trial_onset-participant_trial_info_wide$inhand_trial_onset
-# participant_trial_info_wide$diff_offset <- participant_trial_info_wide$roi_trial_offset-participant_trial_info_wide$inhand_trial_offset
+#  participant_trial_info_wide$diff_offset <- participant_trial_info_wide$roi_trial_offset-participant_trial_info_wide$inhand_trial_offset
 
 # set trial information to use - only use if they do not differ
  participant_trial_info_wide$trial_onset <- participant_trial_info_wide$roi_trial_onset
@@ -567,14 +647,14 @@ participant_trial_info_wide <- participant_info_long_trial_info |>
 participant_trial_info_wide$trial_offset <- participant_trial_info_wide$roi_trial_offset
 
 #only necessary if they differ! 
-# participant_trial_info_wide$trial_onset <- ifelse(participant_trial_info_wide$diff_onset==0, 
-#                                                   participant_trial_info_wide$inhand_trial_onset, 
+# participant_trial_info_wide$trial_onset <- ifelse(participant_trial_info_wide$diff_onset==0,
+#                                                   participant_trial_info_wide$inhand_trial_onset,
 #                                                   ifelse(participant_trial_info_wide$diff_onset>0,
 #                                                          participant_trial_info_wide$inhand_trial_onset,
 #                                                          participant_trial_info_wide$roi_trial_onset))
 # 
-# participant_trial_info_wide$trial_offset <- ifelse(participant_trial_info_wide$diff_offset==0, 
-#                                                   participant_trial_info_wide$inhand_trial_offset, 
+# participant_trial_info_wide$trial_offset <- ifelse(participant_trial_info_wide$diff_offset==0,
+#                                                   participant_trial_info_wide$inhand_trial_offset,
 #                                                   ifelse(participant_trial_info_wide$diff_offset>0,
 #                                                          participant_trial_info_wide$inhand_trial_offset,
 #                                                          participant_trial_info_wide$roi_trial_offset))
