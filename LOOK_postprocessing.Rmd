@@ -69,7 +69,7 @@ library('stringr')
 
 # 2) a folder called participant_info_tracking_data 
 # which should contain the following files (that can be accessed here: ____ (add later))
-# - dictionary.txt 
+# - dictionary_all.txt 
 # - obj_face_tracking.txt
 # - participant_info.txt
 
@@ -85,6 +85,8 @@ knitr::opts_knit$set(root.dir = script_path)
 frame_rate <- 30 # frames per second
 fixation_merge <- 67 # ms - the maximum time window between two fixations with no other fixation taking place for us to merge them to become one 66.6666 = 2 frames, so we choose 67ms.
 tasks_to_include <- c(371, 381, 382, 383) # use Task number dictionary to define the tasks you want to include or exclude 
+# identify the maximum gap in ms between two signs to consider the onset of a new utterance
+ASL_utterance_gap <- 400 # ms
 
 # Task number dictionary
 # 371 - Free Toy Play 
@@ -101,7 +103,7 @@ tasks_to_include <- c(371, 381, 382, 383) # use Task number dictionary to define
 The script works in a way such that you put all required files in one folder together with the script, and then it can run on its own.
 ```{r}
 # load dictionary from same folder as script is located 
-dictionary <- read.delim(file = file.path(script_path, "dictionary.txt"), header = TRUE, sep = "")
+dictionary <- read.delim(file = file.path(script_path, "dictionary_all.txt"), header = TRUE, sep = "")
 
 # load tracking data from particpant_info_tracking_data folder 
 tracking_data <- read.delim(file = file.path(script_path, "/participant_info_tracking_data/obj_face_tracking.txt"), header = TRUE, sep = "\t",
@@ -167,9 +169,7 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
     # change tier names to not contain spaces 
     ASL$tier <- gsub(" ", "_", ASL$tier)
     
-    
-    # utterance level information
-    
+
     # create ASL file with all information 
             if (exists("ASL_all")) {
           ASL_all <- rbind(ASL_all, ASL)
@@ -185,75 +185,109 @@ remove(ASL)
 
 ### 2.2.1 ASL utterance Level
 ```{r}
-# Script snippet modified from Tory Sampson's analysis code
-
-# loop through ASL file by participant and task 
+# loop through ASL file by participant and task
 
 for(i in 1:length(unique(ASL_all$participant_number))){
-  # subset by participant number 
+  
+  # subset by participant number
   ASL_dataframe <- subset.data.frame(ASL_all, ASL_all$participant_number==unique(ASL_all$participant_number)[i])
+  
   # loop through task numbers
   for(b in 1:length(unique(ASL_dataframe$task_number))){
-    # subset by task number 
-
+    
+    # subset by task number
     ASL_dataframe_test <- subset.data.frame(ASL_dataframe, ASL_dataframe$task_number==unique(ASL_dataframe$task_number)[b])
+    
     # get only rows of interest
     ASL_dataframe_test <- subset.data.frame(ASL_dataframe_test, ASL_dataframe_test$tier=="Adult1_ASL_Gloss_Left_hand" |
                                              ASL_dataframe_test$tier=="Adult1_ASL_Gloss_Right_hand")
-    
 
-    # filter groups
-    distinct_extract_df <- ASL_dataframe_test %>%
-      arrange(onset_ms, offset_ms) %>%
-      group_by(START_GROUP = round(onset_ms / 0.01) * 0.01, END_GROUP   = round(offset_ms   / 0.01) * 0.01) %>%
-    slice(1) %>%
-    ungroup() %>%
-    select(-START_GROUP, -END_GROUP)
-  
-    # create new utterances
-  utterance_df <- distinct_extract_df %>%
-    arrange(onset_ms) %>%
-    mutate(
-      gap = onset_ms - lag(offset_ms),
-      new_group = if_else(is.na(gap) | gap > 400, 1L, 0L),
-      group = cumsum(new_group)
-    ) %>%
-    group_by(group) %>%
-    summarise(
-      onset_ms = min(onset_ms),
-      offset_ms = max(offset_ms),
-      label = paste(label, collapse = " "),
-      .groups = "drop"
-    ) %>%
-    select(-group)
-  
-  # clean up utterances to contain no special characters
-  clean_utterance_df <- utterance_df %>%
-    mutate(
-      label = str_to_lower(str_remove_all(label, "['()_0-9\\-]"))
-    )
+    # sort by onset time and then by LEFT before RIGHT hand (if identical onset times)
+    ASL_dataframe_test <- ASL_dataframe_test %>% dplyr::arrange(onset_ms, tier)
     
-  # add missing values back into df to merge it back into the ASL dataframe 
-  clean_utterance_df$tier <- "glossutterance"
-  clean_utterance_df$duration_ms <- clean_utterance_df$offset_ms-clean_utterance_df$onset_ms
-  clean_utterance_df$participant_number <- unique(ASL_all$participant_number)[i]
-  clean_utterance_df$task_number <- unique(ASL_dataframe$task_number)[b]
-  
-  
+    # drop tier 
+    ASL_dataframe_test$tier<- "glossutterance"
+    
+    # clean up utterances to contain no special characters
+    ASL_dataframe_test <- ASL_dataframe_test %>% mutate(label = str_to_lower(str_remove_all(label, "['()_0-9\\-]")))
+    
+    # delete full duplicates 
+    ASL_dataframe_test <- ASL_dataframe_test %>% dplyr::distinct()
+    
+    # merge duplicates if the signs are different on the hands
+    ASL_dataframe_test <- ASL_dataframe_test %>% dplyr::group_by(onset_ms, offset_ms) %>%
+  dplyr::summarise(label = paste(rev(unique(label[!is.na(label) & label != ""])), collapse = "*R/L*"),
+    dplyr::across(-label, dplyr::first),
+    .groups = "drop") %>% dplyr::arrange(onset_ms)
+    
+    
+    # make sure it is sorted by onset_ms
+    ASL_dataframe_test <- ASL_dataframe_test %>% dplyr::arrange(onset_ms)
+   
+    
+    
+    
+    ###### run this repeatedly just to make sure all overlapping annotations are processed!! ##### 
+    # if no more overlap is detected, nothing is happening, so it can't run too often, just not often enough #
+    for(t in 1:5){
+      
+    # calculate the number of rows of the dataframe
+    max_row <- nrow(ASL_dataframe_test)
+
+    # only run if there is more than 1 row available
+    while (max_row >= 2) {
+      # calculate gap between two annotations
+      gap <- ASL_dataframe_test$onset_ms[max_row] - ASL_dataframe_test$offset_ms[max_row - 1]
+
+
+      #if there is a gap and it is smaller than ASL_utterance_gap
+      if (!is.na(gap) && gap < ASL_utterance_gap) {
+
+        # identify labels
+        earlier_label <- as.character(ASL_dataframe_test$label[max_row - 1])
+        later_label   <- as.character(ASL_dataframe_test$label[max_row])
+
+        # Combine labels in chronological order
+        labels <- c(earlier_label, later_label)
+        labels <- labels[!is.na(labels) & labels != ""]
+
+        # create new annotations
+        ASL_dataframe_test$label[max_row - 1] <- paste(labels, collapse = " ")
+        ASL_dataframe_test$onset_ms[max_row - 1] <- min(ASL_dataframe_test$onset_ms[max_row],
+                                                        ASL_dataframe_test$onset_ms[max_row - 1], na.rm = TRUE)
+        ASL_dataframe_test$offset_ms[max_row - 1] <- max(ASL_dataframe_test$offset_ms[max_row],
+                                                         ASL_dataframe_test$offset_ms[max_row - 1], na.rm = TRUE)
+
+        # Remove the later row
+        ASL_dataframe_test <- ASL_dataframe_test[-max_row, , drop = FALSE]
+        }
+
+      max_row <- max_row - 1
+    }
+    }
+    
+      
+    
+    
+    
+    
+ # add missing values back into df to merge it back into the ASL dataframe
+  ASL_dataframe_test$duration_ms <- ASL_dataframe_test$offset_ms-ASL_dataframe_test$onset_ms
+  ASL_dataframe_test$participant_number <- unique(ASL_all$participant_number)[i]
+  ASL_dataframe_test$task_number <- unique(ASL_dataframe$task_number)[b]
+
+
   #merge back into ASL_all
-  ASL_all <- rbind(ASL_all, clean_utterance_df)
-  
+  ASL_all <- rbind(ASL_all, ASL_dataframe_test)
+
   }
 }
-  
+
 # remove helper dataframe for single participant
 remove(ASL_dataframe)
 remove(ASL_dataframe_test)
-remove(utterance_df)
-remove(distinct_extract_df)
-remove(clean_utterance_df)
-```
 
+```
 
 
 
@@ -347,8 +381,9 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
     inhand_long$duration_ms <- inhand_long$offset_ms-inhand_long$onset_ms
 
     # change labels from code to object names 
-    inhand_long$label <- ifelse(inhand_long$label %in% dictionary$code,
-                                dictionary$object[match(inhand_long$label, dictionary$code)],
+    inhand_long$label <- ifelse(inhand_long$label %in% dictionary[dictionary$task==current_task_number,]$code,
+                                dictionary[dictionary$task==current_task_number,]$object[match(inhand_long$label,
+                                                        dictionary[dictionary$task==current_task_number,]$code)],
                                 as.character(inhand_long$label))
 
 
@@ -455,8 +490,10 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
     roi_long$duration_ms <- roi_long$offset_ms-roi_long$onset_ms
 
     # change labels from code to object names 
-    roi_long$label <- ifelse(roi_long$label %in% dictionary$code, dictionary$object[match(roi_long$label, dictionary$code)],
-                             as.character(roi_long$label))
+    roi_long$label <- ifelse(roi_long$label %in% dictionary[dictionary$task==current_task_number,]$code,
+                    dictionary[dictionary$task==current_task_number,]$object[match(roi_long$label,
+                    dictionary[dictionary$task==current_task_number,]$code)], as.character(roi_long$label))
+                                                                                   
 
 
 ### 2.3.2 Merging short fixations with no interruptions together
@@ -550,17 +587,23 @@ for(i in 1:nrow(participant_info)){ #loop through all participants in participan
     remove(child_roi_long)
     remove(roi)
     remove(roi_long)
-    
+    remove(participant_info_long)
+    remove(trials)
 ```
 
 # 3 Event based dataframe - row-bind all event-based annotations together
 ```{r}
 event_based <- dplyr::bind_rows(ASL_all, inhand_all_long, roi_all_long)
+
+# remove intermediate dataframes
+remove(ASL_all)
+remove(inhand_all_long)
+remove(roi_all_long)
 ```
 
 # 4 book reading only
 ```{r}
-# recolleciton of task numbers 
+# recollection of task numbers 
 # Task number dictionary
 # 371 - Free Toy Play 
 # 373 - Peanut Butter and Jelly Sandwich making task 
@@ -621,6 +664,8 @@ if (any(c("381", "382","383", "384") %in% as.character(tasks_to_include))) {
 }
 
   
+# remove helper dataframes
+remove(pages)
 ```
 
 # 5 trial information 
@@ -714,6 +759,8 @@ for(i in 1:nrow(participant_trial_info_wide)){
     # remove helper dataframe for single participant
     remove(events_frame_based)
     remove(timebin_df)
+    remove(current_participant)
+    remove(event_matches)
 
 ```
 
@@ -746,14 +793,62 @@ events_frame_based_all_wide <- all_frames |>
   dplyr::arrange(participant_number, task_number, trial_name, frame)
 
 
+# remove helper dataframes
+remove(all_frames)
+remove(events_frame_based_all)
+remove(events_wide)
 ```
 
-## 6.3 deducting variables: mutual gaze, shared gaze, touch overlap 
+## 6.3 deducting variables
+### 6.3.1 mutual gaze
 ```{r}
 # add mutual gaze 
 # we consider the label 'face' as mutual gaze
 events_frame_based_all_wide$mutual_gaze <- ifelse((events_frame_based_all_wide$adult_roi_label== "face" & events_frame_based_all_wide$child_roi_label == "face"), 1, 0)
 
+# add mutual gaze events back into the event data frame 
+
+# identify all mutual gaze events 
+mutual_gaze_events <- events_frame_based_all_wide %>%
+  arrange(participant_number, task_number, frame) %>%
+  mutate(
+    new_run = row_number() == 1L |
+      coalesce(mutual_gaze != lag(mutual_gaze), TRUE) |
+      coalesce(frame != lag(frame) + 1, TRUE),
+    run_id = cumsum(new_run)
+  ) %>%
+  filter(mutual_gaze == 1) %>%
+  group_by(run_id) %>%
+  summarise(
+    participant_number = unique(participant_number),
+    task_number = unique(task_number),
+    start_frame = first(frame),
+    end_frame = last(frame),
+    onset_ms = first(frame_onset),
+    offset_ms = last(frame_offset),
+    .groups = "drop"
+  )
+
+# add tiers to mutual gaze information
+mutual_gaze_events$tier <- "mutual_gaze"
+mutual_gaze_events$duration_ms <- mutual_gaze_events$offset_ms-mutual_gaze_events$onset_ms
+mutual_gaze_events$label <- "mutual_gaze"
+mutual_gaze_events$run_id <- NULL 
+mutual_gaze_events$start_frame <- NULL 
+mutual_gaze_events$end_frame <- NULL 
+
+# add back into main event dataframe 
+event_based <- rbind(event_based, mutual_gaze_events)
+
+
+
+
+# remove helper dataframes
+remove(mutual_gaze_events)
+```
+
+### 6.3.2 gaze overlap
+```{r}
 # add gaze overlap onto an object 
 events_frame_based_all_wide$gaze_overlap <- ifelse((!events_frame_based_all_wide$adult_roi_label== "face" &
                                        !events_frame_based_all_wide$adult_roi_label== "hand child" &
@@ -761,9 +856,53 @@ events_frame_based_all_wide$gaze_overlap <- ifelse((!events_frame_based_all_wide
                                        !events_frame_based_all_wide$child_roi_label == "face" &
                                        !events_frame_based_all_wide$child_roi_label == "hand parent" &
                                        !events_frame_based_all_wide$child_roi_label == "body" &
-             events_frame_based_all_wide$adult_roi_label == events_frame_based_all_wide$child_roi_label),
-             1, 0)
+             events_frame_based_all_wide$adult_roi_label == events_frame_based_all_wide$child_roi_label), 1, 0)
 
+
+# add gaze overlap events back into the event data frame 
+
+# identify all gaze overlap events 
+gaze_overlap_events <- events_frame_based_all_wide %>%
+  arrange(participant_number, task_number, frame) %>%
+  group_by(participant_number, task_number) %>%
+  mutate(
+    new_run = row_number() == 1L |
+      coalesce(gaze_overlap != lag(gaze_overlap), TRUE) |
+      coalesce(frame != lag(frame) + 1, TRUE) |
+      coalesce(adult_roi_label != lag(adult_roi_label), TRUE) |
+      coalesce(child_roi_label != lag(child_roi_label), TRUE),
+    run_id = cumsum(new_run)
+  ) %>%
+  filter(gaze_overlap == 1) %>%
+  group_by(participant_number, task_number, run_id) %>%
+  summarise(
+    adult_roi_label = first(adult_roi_label),
+    child_roi_label = first(child_roi_label),
+    start_frame = first(frame),
+    end_frame = last(frame),
+    onset_ms = first(frame_onset),
+    offset_ms = last(frame_offset),
+    .groups = "drop"
+  )
+
+
+# add tiers to gaze overlap information
+gaze_overlap_events$tier <- "gaze_overlap"
+gaze_overlap_events$duration_ms <- gaze_overlap_events$offset_ms-gaze_overlap_events$onset_ms
+gaze_overlap_events$label <- gaze_overlap_events$child_roi_label
+gaze_overlap_events$adult_roi_label <- NULL 
+gaze_overlap_events$child_roi_label <- NULL 
+gaze_overlap_events$run_id <- NULL 
+gaze_overlap_events$start_frame <- NULL 
+gaze_overlap_events$end_frame <- NULL 
+
+# add back into main event dataframe 
+event_based <- rbind(event_based, gaze_overlap_events)
+
+
+
+# remove helper dataframes
+remove(gaze_overlap_events)
 ```
 
 ## 6.4 adding participant based information
@@ -775,13 +914,42 @@ participant_trial_info_wide$inhand_trial_offset <- NULL
 participant_trial_info_wide$roi_trial_offset <- NULL 
 participant_trial_info_wide$task_value <- NULL  
 
-## add information from participant_info_long_trial_info
+## add information from participant_trial_info_wide
 events_frame_based_all_wide <- merge(participant_trial_info_wide, events_frame_based_all_wide, all.y = TRUE, by = c("participant_number", "task_number", "trial_name"))
+
+# merge with event dataframe
+# only keep events that fulfill the trial times
+event_based <- event_based %>% inner_join(participant_trial_info_wide,
+    by = join_by(participant_number, task_number, onset_ms < trial_offset, offset_ms > trial_onset))
+```
+
+## 6.5 distinction between tasks
+371 - Free Toy Play 
+373 - Peanut Butter and Jelly Sandwich making task 
+381 - Book Reading 'Spot'
+382 - Book Reading 'Gorilla'
+383 - Book Reading 'Walking'
+384 - Book Reading 'Construction'
+```{r}
+# add task_group information
+event_based$task_group <- ifelse(event_based$task_number=="371", "Toy Play", 
+                                 ifelse(event_based$task_number=="373", "Pleanut Butter & Jelly",
+                                        ifelse(event_based$task_number=="381" |
+                                                 event_based$task_number=="382" |
+                                                 event_based$task_number=="383"|
+                                                 event_based$task_number=="384", "Book Reading", NA)))
+
+events_frame_based_all_wide$task_group <- ifelse(events_frame_based_all_wide$task_number=="371", "Toy Play", 
+                                 ifelse(events_frame_based_all_wide$task_number=="373", "Pleanut Butter & Jelly",
+                                        ifelse(events_frame_based_all_wide$task_number=="381" |
+                                                 events_frame_based_all_wide$task_number=="382" |
+                                                 events_frame_based_all_wide$task_number=="383"|
+                                                 events_frame_based_all_wide$task_number=="384", "Book Reading", NA)))
 
 ```
 
 
-## 6.4 add frame based information (object and face tracking)
+## 6.6 add frame based information (object and face tracking)
 ```{r}
 # add ms time information
 tracking_data$frame_onset <- round(tracking_data$time_sec*1000, digits = 4)
@@ -810,7 +978,7 @@ write.table(participant_trial_info_wide, file=file.path(script_path, "/output_po
 # save the whole dataframe including ALL information 
 write.table(fully_frame_based_wide, file=file.path(script_path, "/output_postprocessing/fully_frame_based_wide.txt"), sep = "\t", row.names = FALSE, quote = FALSE)
 
-# save dataframe without tracking information attached 
-write.table(events_frame_based_all_wide, file=file.path(script_path, "/output_postprocessing/frame_based_wide_no_tracking.txt"), sep = "\t", row.names = FALSE, quote = FALSE)
+# save event based dataframe
+write.table(event_based, file=file.path(script_path, "/output_postprocessing/event_based.txt"), sep = "\t", row.names = FALSE, quote = FALSE)
 ```
 
