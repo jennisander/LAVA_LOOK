@@ -156,6 +156,9 @@ fully_frame_based_wide$inhand_child_label <- Map(
 ## 2.2 calculate overview 
 ```{r}
 # calculate average engagement in behaviours 
+# denominator is the amount of gaze (fixation annotations) available in the set, not the whole trial
+# if you want the whole trial, change the NA to 0s
+
 gaze_averages <- fully_frame_based_wide %>%
   dplyr::group_by(participant_number, task_number, task_group) %>%
   dplyr::summarise(
@@ -1456,6 +1459,212 @@ timeline_plot_with_split <- ggplot(counts_combined,aes(x = timebin_ms, y = prop,
 timeline_plot_with_split
 
 gridExtra::grid.arrange(timeline_plot_no_split, timeline_plot_with_split)
+```
+
+
+
+
+
+# Question Tory
+"Could you please get me a figure of a scatterplot graphing durations of IX in adult gloss referring only to the 27 objects on the x-axis by the duration of child gaze on said object in a period of x seconds afterwards on the y-axis"
+## ADULT POINTING
+## 3.1 preparation TO DO 
+These values and clues need to be set by you. 
+This example looks at what behaviours are present before and after a pointing event by the caregiver. 
+```{r}
+# 1. subset to all timelock events of interest
+behaviour_of_interest_dataframe <- subset(event_based, tier %in% c("Adult1_Pointing_Signs_Right", "Adult1_Pointing_Signs_Left"))
+unique(behaviour_of_interest_dataframe$label) # overview of all labels available
+behaviour_of_interest_dataframe <- subset(behaviour_of_interest_dataframe, !(label %in% c("none of the above", "child", "self"))) # subset only events with labels of interest, exclude other labels 
+
+
+# define temporal boundaries of interest window 
+timewindow_of_interest_onset_ms <- 0 # ms of how much time BEFORE onset of event we want to include in investigation, 
+                                        #positive number because we deduct it
+timewindow_of_interest_offset_ms <- 3000 # ms of time we want to include after onset of event
+
+
+# add columns we want to fill to behaviour_of_interest_dataframe
+# this also needs to be added in the next step in how it is identified 
+behaviour_of_interest_dataframe$child_roi_target <- NA 
+behaviour_of_interest_dataframe$child_roi_distractor <- NA 
+behaviour_of_interest_dataframe$adult_roi_target <- NA 
+behaviour_of_interest_dataframe$adult_roi_distractor <- NA 
+behaviour_of_interest_dataframe$child_roi_target <- NA
+behaviour_of_interest_dataframe$child_touch_target <- NA
+behaviour_of_interest_dataframe$child_touch_distractor <-NA 
+behaviour_of_interest_dataframe$adult_touch_target <- NA
+behaviour_of_interest_dataframe$adult_touch_distractor <-NA
+behaviour_of_interest_dataframe$mutual_gaze <- NA
+behaviour_of_interest_dataframe$gaze_overlap <- NA
+behaviour_of_interest_dataframe$child_attention_getting <- NA
+behaviour_of_interest_dataframe$adult_attention_getting <- NA
+behaviour_of_interest_dataframe$child_signing <- NA
+behaviour_of_interest_dataframe$adult_signing <- NA
+behaviour_of_interest_dataframe$child_pointing <- NA
+behaviour_of_interest_dataframe$adult_pointing <- NA
+behaviour_of_interest_dataframe$child_roi_target_duration <- NA
+```
+
+## 3.2 fill in behaviour presence in pre- or post-event timewindow 
+```{r}
+# make sure this dataframe does not exist from a previous analysis 
+remove(timewindow_dataframe_all)
+
+# loop through all events and timelock them to the behaviour of interest
+# identify all present behaviours and fill in behaviour_of_interest_dataframe
+for(i in 1:nrow(behaviour_of_interest_dataframe)){
+  # subset current event
+  current_behaviour_of_interest <- behaviour_of_interest_dataframe[i,]
+  # subset all events overlapping with this event 
+  timewindow_dataframe <- subset.data.frame(event_based, event_based$participant_number==unique(current_behaviour_of_interest$participant_number) & 
+                                             event_based$task_group==unique(current_behaviour_of_interest$task_group) &
+                                              event_based$trial_name==unique(current_behaviour_of_interest$trial_name) &
+                                              # subset events that happen in the timewindow after the ONSET of the event of interest!
+                                              event_based$onset_ms < current_behaviour_of_interest$onset_ms+timewindow_of_interest_offset_ms & 
+                                              event_based$offset_ms > current_behaviour_of_interest$onset_ms-timewindow_of_interest_onset_ms)
+  # set onset of behaviour event of interest as 0 
+  timewindow_dataframe$onset_ms <- timewindow_dataframe$onset_ms-unique(current_behaviour_of_interest$onset_ms)
+  timewindow_dataframe$offset_ms <- timewindow_dataframe$offset_ms-unique(current_behaviour_of_interest$onset_ms)
+  # if earlier onset, cut off and replace by onset of timewindow of interest
+  timewindow_dataframe$onset_ms <- pmax(timewindow_dataframe$onset_ms,-timewindow_of_interest_onset_ms)
+  # if later offset, cut off and replace with offset of timewindow of interest
+  timewindow_dataframe$offset_ms <- pmin(timewindow_dataframe$offset_ms, timewindow_of_interest_offset_ms)
+  
+  # delete duration, times not true anymore!
+  timewindow_dataframe$duration_ms <- timewindow_dataframe$offset_ms-timewindow_dataframe$onset_ms
+  
+  # OPTIONAL DEPENDING ON WHAT YOU WANT
+  # here, we split these into distractor vs. target looks and touch
+  # identify labels that fit or don't fit the behaviour of interest
+  tiers_of_interest <- c("inhand_child_left", "inhand_child_right", "inhand_adult_right", "inhand_adult_left", "child_roi", "adult_roi" )
+
+  # change labels that fit this category to target or distractor 
+  timewindow_dataframe <- timewindow_dataframe %>%
+  dplyr::mutate(label = dplyr::if_else(
+      tier %in% tiers_of_interest,
+      dplyr::if_else(as.character(label) %in% unique(current_behaviour_of_interest$label), "target", "distractor"),
+      as.character(label)))
+  
+  
+  # which behaviours are present? binary definition. add to the behaviour of interest dataframe 
+  # Child gaze target
+  behaviour_of_interest_dataframe$child_roi_target[i] <- as.integer(any(timewindow_dataframe$tier == "child_roi" &
+                                                                        timewindow_dataframe$label == "target", na.rm = TRUE))
+  
+  behaviour_of_interest_dataframe$child_roi_target_duration[i] <- sum(timewindow_dataframe[(timewindow_dataframe$tier=="child_roi" & timewindow_dataframe$label=="target"),]$duration_ms)
+  
+  # child gaze distractor
+  behaviour_of_interest_dataframe$child_roi_distractor[i] <- as.integer(any(timewindow_dataframe$tier == "child_roi" &
+                                                                        timewindow_dataframe$label == "distractor", na.rm = TRUE))
+  
+  # adult gaze target
+  behaviour_of_interest_dataframe$adult_roi_target[i] <- as.integer(any(timewindow_dataframe$tier == "adult_roi" &
+                                                                        timewindow_dataframe$label == "target", na.rm = TRUE))
+  # adult gaze distractor 
+  behaviour_of_interest_dataframe$adult_roi_distractor[i] <-as.integer(any(timewindow_dataframe$tier == "adult_roi" &
+                                                                        timewindow_dataframe$label == "distractor", na.rm = TRUE))
+  
+  # child touch target 
+  behaviour_of_interest_dataframe$child_touch_target[i] <- as.integer(any(timewindow_dataframe$tier %in%
+                                                                            c("inhand_child_right", "inhand_child_left") & 
+                                                                            timewindow_dataframe$label == "target", na.rm = TRUE))
+  # child touch distractor 
+  behaviour_of_interest_dataframe$child_touch_distractor[i] <-as.integer(any(timewindow_dataframe$tier %in%
+                                                                            c("inhand_child_right", "inhand_child_left") & 
+                                                                            timewindow_dataframe$label == "distractor", na.rm = TRUE))
+  
+  #adult touch target
+  behaviour_of_interest_dataframe$adult_touch_target[i] <- as.integer(any(timewindow_dataframe$tier %in%
+                                                                            c("inhand_adult_right", "inhand_adult_left") & 
+                                                                            timewindow_dataframe$label == "target", na.rm = TRUE))
+  
+  # adult touch distractor
+  behaviour_of_interest_dataframe$adult_touch_distractor[i] <-as.integer(any(timewindow_dataframe$tier %in%
+                                                                            c("inhand_adult_right", "inhand_adult_left") & 
+                                                                            timewindow_dataframe$label == "distractor", na.rm = TRUE))
+  
+  # mutual gaze 
+  behaviour_of_interest_dataframe$mutual_gaze[i] <- as.integer(any(timewindow_dataframe$tier == "mutual_gaze", na.rm = TRUE))
+  
+  # gaze overlap 
+  behaviour_of_interest_dataframe$gaze_overlap[i] <- as.integer(any(timewindow_dataframe$tier == "gaze_overlap", na.rm = TRUE))
+  
+  # child attention getter use
+  behaviour_of_interest_dataframe$child_attention_getting[i] <- as.integer(any(timewindow_dataframe$tier == "Child_attention_getting",
+                                                                               na.rm = TRUE))
+  
+  # adult attention getter use
+  behaviour_of_interest_dataframe$adult_attention_getting[i] <- as.integer(any(timewindow_dataframe$tier == "Adult1_attention_getting",
+                                                                               na.rm = TRUE))
+  
+  # child signing
+  behaviour_of_interest_dataframe$child_signing[i] <- as.integer(any(timewindow_dataframe$tier %in%
+                                                                            c("Child_ASL_Gloss_Right_hand", "Child_ASL_Gloss_Left_hand"),
+                                                                            na.rm = TRUE))
+  
+   # adult signing
+  behaviour_of_interest_dataframe$adult_signing[i] <- as.integer(any(timewindow_dataframe$tier %in%
+                                                                            c("Adult1_ASL_Gloss_Right_hand", "Adult1_ASL_Gloss_Left_hand"),
+                                                                            na.rm = TRUE))
+  
+  # child pointing 
+  behaviour_of_interest_dataframe$child_pointing[i] <- as.integer(any(timewindow_dataframe$tier %in%
+                                                                        c("Child_Pointing_Signs_Right", "Child_Pointing_Signs_Left"), 
+                                                                      na.rm = TRUE))
+  
+    # adult pointing 
+  behaviour_of_interest_dataframe$adult_pointing[i] <- as.integer(any(timewindow_dataframe$tier %in%
+                                                                        c("Adult1_Pointing_Signs_Right", "Adult1_Pointing_Signs_Left"), 
+                                                                      na.rm = TRUE))
+  
+  
+  
+  
+
+  # add information about event of interest
+  timewindow_dataframe <- merge(current_behaviour_of_interest, timewindow_dataframe, all.y = TRUE)
+  
+
+      # create timewindow_dataframe_all file with all information 
+    if (exists("timewindow_dataframe_all")) {
+          timewindow_dataframe_all <- rbind(timewindow_dataframe_all, timewindow_dataframe)
+          } else {
+            timewindow_dataframe_all <- timewindow_dataframe
+          }
+  }
+```
+
+# plot 
+```{r}
+# make plot
+plot_tory <- ggplot(
+  behaviour_of_interest_dataframe,
+  aes(
+    x = duration_ms,
+    y = child_roi_target_duration,
+    color = task_group,
+    group = task_group
+  )
+) +
+  geom_point(alpha = 0.7, size = 2, na.rm = TRUE) +
+  geom_smooth(
+    method = "lm",
+    formula = y ~ x,
+    se = TRUE,
+    linewidth = 1,
+    na.rm = TRUE
+  ) +
+  scale_color_manual(values = task_group_colors) +
+  labs(
+    x = "Duration (ms)",
+    y = "Child ROI target duration (ms)",
+    color = "Task group"
+  ) +
+  theme_classic()
+
+# plot 
+plot_tory
 ```
 
 
